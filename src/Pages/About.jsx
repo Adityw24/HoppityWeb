@@ -117,7 +117,7 @@ const teamMembers = [
     gradient: 'from-fuchsia-600 to-pink-700',
     accentColor: '#c026d3',
   },
-  {
+ /* {
     name: 'Rachna Kishnani',
     role: 'Chief of Staff & Project Manager',
     bio: 'Rachna is the Chief of Staff and Project Manager at Hoppity, though her unofficial title is "Momager." She coordinates our biggest projects, streamlines our daily operations, and ensures the team has exactly what they need to succeed. Without her, Hoppity wouldn\'t hop!',

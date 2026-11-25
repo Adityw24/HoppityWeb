@@ -4,7 +4,7 @@ import { ArrowLeft, Sparkles } from "lucide-react"
 import Navbar from "../components/Navbar"
 import { setPageSEO } from "../lib/seo"
 
-/* ─────────────────────────────────────────────────────────────
+/* ───────────────────────────────────────────────────────────── 
    STAYS — COMING SOON
    The full Stays page (search bar + category cards) is kept,
    commented out, at the bottom of this file. To restore it:
