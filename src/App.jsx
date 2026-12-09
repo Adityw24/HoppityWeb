@@ -34,13 +34,21 @@ import Partner from './Pages/PartnerApply'
 import PropertyApplication from './Pages/PropertyApplication'
 import Discover from './Pages/Discover'
 import CreatorProfile from './Pages/CreatorProfile'
+import { initAttribution, captureAttributionFromUrl } from './lib/attribution';
 
 const TRACKING_ID = 'G-2Q8G6TX2EE'
+
+const AttributionTracker = () => {
+  const location = useLocation()
+  React.useEffect(() => initAttribution(), [])
+  React.useEffect(() => { captureAttributionFromUrl(location.search) }, [location.search])
+  return null
+}
 
 const AnalyticsTracker = () => {
   const location = useLocation()
   React.useEffect(() => {
-    if (typeof window.gtag !== 'function') returnfff
+    if (typeof window.gtag !== 'function') return null
     window.gtag('config', TRACKING_ID, {
       page_path: `${location.pathname}${location.search}${location.hash}`,
     })
@@ -51,6 +59,7 @@ const AnalyticsTracker = () => {
 const App = () => (
   <AuthProvider>
     <BrowserRouter>
+      <AttributionTracker />
       <AnalyticsTracker />
       <FloatingActions />
       <Routes>

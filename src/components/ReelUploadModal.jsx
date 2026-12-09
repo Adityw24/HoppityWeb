@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, UploadCloud, Film, Loader2, MapPin } from 'lucide-react'
+import { X, UploadCloud, Film, Loader2, MapPin, ImageIcon } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import {
   REEL_BUCKET, REEL_MAX_MB, REEL_MAX_SECONDS, REEL_TYPES,
-  reelVideoPath, reelThumbPath, publicUrl, parseHashtags,
+  reelVideoPath, reelThumbPath, publicUrl, parseHashtags, coverBlob,
 } from '../lib/reels'
+import ReelCoverPicker, { makeCover, revokeCover } from './ReelCoverPicker'
 
 const EXT = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }
 
-// Reads duration + grabs a JPEG frame for the thumbnail. Thumbnail is best-effort:
-// some codecs can't be decoded in-browser, in which case we upload without one.
+// Reads duration + grabs a default 9:16 cover frame (the creator can change it in the
+// Cover section). Best-effort: if a codec can't be decoded in-browser we skip the frame.
 function probeVideo(url) {
   return new Promise((resolve, reject) => {
     const v = document.createElement('video')
@@ -20,14 +21,9 @@ function probeVideo(url) {
       v.currentTime = Math.min(0.5, duration / 2 || 0)
     }
     v.onseeked = () => {
-      const w = v.videoWidth, h = v.videoHeight
-      const scale = Math.min(1, 720 / Math.max(w, h))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale)
-      try {
-        canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height)
-        canvas.toBlob(b => resolve({ duration: v.duration, thumb: b }), 'image/jpeg', 0.85)
-      } catch { resolve({ duration: v.duration, thumb: null }) }
+      coverBlob(v, v.videoWidth, v.videoHeight)
+        .then(thumb => resolve({ duration: v.duration, thumb }))
+        .catch(() => resolve({ duration: v.duration, thumb: null }))
     }
   })
 }
@@ -37,6 +33,9 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
   const [file, setFile]       = useState(null)
   const [preview, setPreview] = useState(null)
   const [meta, setMeta]       = useState(null)   // { duration, thumb }
+  const [cover, setCover]     = useState(null)   // { blob, url, kind } — see ReelCoverPicker
+  const coverRef = useRef(null)
+  coverRef.current = cover
   const [caption, setCaption] = useState('')
   const [location, setLocation] = useState('')
   const [tourId, setTourId]   = useState('')
@@ -50,6 +49,7 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
   }, [])
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+  useEffect(() => () => revokeCover(coverRef.current), [])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose() }
@@ -72,6 +72,8 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
       }
       if (preview) URL.revokeObjectURL(preview)
       setFile(f); setPreview(url); setMeta(m)
+      revokeCover(coverRef.current)
+      setCover(m.thumb ? makeCover(m.thumb, 'frame') : null)
     } catch (e) {
       URL.revokeObjectURL(url)
       setError(e.message || 'Could not read this video.')
@@ -83,7 +85,7 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
     setBusy(true); setError('')
     const reelId = crypto.randomUUID()
     const vPath  = reelVideoPath(user.id, reelId, EXT[file.type] || 'mp4')
-    const tPath  = meta?.thumb ? reelThumbPath(user.id, reelId) : null
+    const tPath  = cover?.blob ? reelThumbPath(user.id, reelId) : null
     const uploaded = []
 
     try {
@@ -94,7 +96,7 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
 
       if (tPath) {
         const tu = await supabase.storage.from(REEL_BUCKET)
-          .upload(tPath, meta.thumb, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false })
+          .upload(tPath, cover.blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false })
         if (!tu.error) uploaded.push(tPath)
       }
 
@@ -174,6 +176,16 @@ export default function ReelUploadModal({ user, onClose, onUploaded }) {
 
           {/* Details */}
           <div className="space-y-4">
+            {preview && (
+              <div>
+                <label className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <ImageIcon className="h-3 w-3" /> Cover
+                </label>
+                <ReelCoverPicker key={preview} videoSrc={preview} cover={cover} onChange={setCover} disabled={busy} />
+                <p className="mt-1.5 text-[11px] text-slate-400">Shown on your profile and in the feed before the reel plays. You can change it later from your profile.</p>
+              </div>
+            )}
+
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-400">Caption</label>
               <textarea value={caption} onChange={e => setCaption(e.target.value)} maxLength={500} rows={5}

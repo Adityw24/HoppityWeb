@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Search, User, LogOut, Menu, X, Sparkles, Settings, Clapperboard } from 'lucide-react'
+import { Search, Menu, X, Sparkles, Clapperboard } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { useProfile } from '../hooks/useProfile'
 import logo from '../assets/logo1.png'
@@ -11,19 +11,17 @@ import logo from '../assets/logo1.png'
 const HERO_ROUTES = []
 
 export default function Navbar() {
-  const { user, signOut } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const { profile } = useProfile()
   const navigate = useNavigate()
   const { pathname } = useLocation()
 
   const [menuOpen, setMenuOpen] = useState(false)
-  const [accountOpen, setAccountOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [scrolled, setScrolled] = useState(false)
   const [imgFailed, setImgFailed] = useState(false)
 
-  const accountRef = useRef(null)
   const searchInputRef = useRef(null)
 
   const overHero = HERO_ROUTES.includes(pathname) && !scrolled && !menuOpen
@@ -36,29 +34,8 @@ export default function Navbar() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
-  // Close the account menu on outside click or Escape — a hover-only menu is
-  // unreachable by tap and by keyboard.
-  useEffect(() => {
-    if (!accountOpen) return
-    const onDown = (e) => { if (accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false) }
-    const onKey = (e) => { if (e.key === 'Escape') setAccountOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [accountOpen])
-
   useEffect(() => { if (searchOpen) searchInputRef.current?.focus() }, [searchOpen])
   useEffect(() => { setMenuOpen(false); setSearchOpen(false) }, [pathname])
-
-  const handleSignOut = async () => {
-    await signOut()
-    navigate('/')
-    setMenuOpen(false)
-    setAccountOpen(false)
-  }
 
   const submitSearch = (e) => {
     e?.preventDefault?.()
@@ -178,40 +155,22 @@ export default function Navbar() {
             <Sparkles className="h-3.5 w-3.5" /> Ask AI
           </Link>
 
-          {user ? (
-            <div className="relative" ref={accountRef}>
-              <button
-                onClick={() => setAccountOpen(o => !o)}
-                aria-haspopup="menu"
-                aria-expanded={accountOpen}
-                className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-sm font-bold ring-1 transition cursor-pointer ${
-                  solid
+          {authLoading ? (
+            <div aria-label="Checking account" className="h-10 w-24 animate-pulse rounded-full bg-slate-100" />
+          ) : user ? (
+            // Signed in: one click straight to the profile (settings & log out live there)
+            <Link to="/profile" aria-label="My profile" title="My profile"
+              className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-sm font-bold ring-1 transition ${
+                pathname === '/profile'
+                  ? 'bg-violet-50 text-violet-700 ring-violet-200 hover:bg-violet-100'
+                  : solid
                     ? 'bg-violet-50 text-violet-700 ring-violet-200 hover:bg-violet-100'
                     : 'bg-white/12 text-white ring-white/25 backdrop-blur hover:bg-white/25'
-                }`}
-              >
-                <Avatar size="w-7 h-7" />
-                <span className="hidden sm:inline">{displayName.split(' ')[0]}</span>
-              </button>
-              {accountOpen && (
-                <div role="menu"
-                  className="absolute right-0 top-full mt-2 w-48 rounded-2xl border border-violet-100 bg-white/95 py-2 shadow-xl backdrop-blur-xl supports-[backdrop-filter]:bg-white/90">
-                  <Link to="/profile" onClick={() => setAccountOpen(false)} role="menuitem"
-                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-700">
-                    <User className="h-3.5 w-3.5" /> My Profile
-                  </Link>
-                  <Link to="/settings" onClick={() => setAccountOpen(false)} role="menuitem"
-                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-700">
-                    <Settings className="h-3.5 w-3.5" /> Account Settings
-                  </Link>
-                  <div className="my-1 border-t border-slate-100" />
-                  <button onClick={handleSignOut} role="menuitem"
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 cursor-pointer">
-                    <LogOut className="h-3.5 w-3.5" /> Sign Out
-                  </button>
-                </div>
-              )}
-            </div>
+              }`}
+            >
+              <Avatar size="w-7 h-7" />
+              <span className="hidden sm:inline">{displayName.split(' ')[0]}</span>
+            </Link>
           ) : (
             <Link to="/auth"
               className={`rounded-full px-5 py-2.5 text-sm font-bold transition ${
@@ -274,21 +233,13 @@ export default function Navbar() {
           </div>
 
           <div className="mt-2 border-t border-slate-100 pt-2">
-            {user ? (
-              <>
-                <Link to="/profile" onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700">
-                  <Avatar size="w-7 h-7" text="text-[11px]" /> My Profile
-                </Link>
-                <Link to="/settings" onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700">
-                  <Settings className="h-4 w-4" /> Account Settings
-                </Link>
-                <button onClick={handleSignOut}
-                  className="block w-full rounded-xl px-4 py-3 text-left text-sm font-semibold text-red-600 transition hover:bg-red-50 cursor-pointer">
-                  Sign Out
-                </button>
-              </>
+            {authLoading ? (
+              <div aria-label="Checking account" className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            ) : user ? (
+              <Link to="/profile" onClick={() => setMenuOpen(false)}
+                className="flex items-center gap-2.5 rounded-xl px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-violet-50 hover:text-violet-700">
+                <Avatar size="w-7 h-7" text="text-[11px]" /> My Profile
+              </Link>
             ) : (
               <Link to="/auth" onClick={() => setMenuOpen(false)}
                 className="block rounded-xl bg-violet-700 px-4 py-3 text-center text-sm font-semibold text-white transition hover:bg-violet-800">

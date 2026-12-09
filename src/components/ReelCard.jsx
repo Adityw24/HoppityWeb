@@ -37,10 +37,9 @@ function ReelInfo({ reel, name, creator, expanded, onToggleExpand, onBook }) {
 
       {(trip?.title || reel.location) && (
         <div className="mt-3 space-y-1">
+          {/* Plain text: "Book now" is the single way into the trip (itinerary → checkout) */}
           {trip?.title && (
-            trip.slug
-              ? <Link to={`/itinerary/${trip.slug}`} className="block text-sm font-black leading-tight drop-shadow hover:underline">{trip.title}</Link>
-              : <p className="text-sm font-black leading-tight drop-shadow">{trip.title}</p>
+            <p className="text-sm font-normal leading-tight drop-shadow">{trip.title}</p>
           )}
           {reel.location && (
             <p className="flex items-center gap-1 text-xs font-medium text-white/80">

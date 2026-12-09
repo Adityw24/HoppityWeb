@@ -51,11 +51,8 @@ import { setPageSEO } from '../lib/seo'
    ───────────────────────────────────────────────────────────── */
 const MAX_FEATURED = 5
 const FEATURED_SLUGS = [
-  'ziro-festival-2026',
-  'nagaland-hornbill-festival-tour-dimapur-kohima',
-  'ayodhya-prayagraj-varanasi-a-spiritual-journey-dev-deepawali-experience',
-  'mizoram-all-women-expedition',
-  'andaman-experience-by-hoppity',
+  'rann-of-kutch-rann-utsav-at-the-tent-city-dhordo',
+  'lagoons-coral-calm-lakshadweep',
   // 'your-fourth-best-trip-slug',
   // 'your-fifth-best-trip-slug',
 ]

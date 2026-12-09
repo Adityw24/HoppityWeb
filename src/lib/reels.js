@@ -47,6 +47,77 @@ export const reelThumbPath = (uid, reelId) => `${uid}/${reelId}.jpg`
 export const publicUrl = (path) =>
   supabase.storage.from(REEL_BUCKET).getPublicUrl(path).data.publicUrl
 
+// ── Covers (thumbnails) ─────────────────────────────────────────────────────
+// Edited covers get a fresh, timestamped path: covers are served with a 1-year
+// cacheControl, so overwriting the old file would keep showing the stale image.
+export const reelCoverPath = (uid, reelId) => `${uid}/${reelId}-cover-${Date.now()}.jpg`
+
+const COVER_MAX_W = 720
+
+// Centre-crops anything drawable (a video frame or an <img>) to 9:16 and returns a JPEG.
+export function coverBlob(source, sw, sh) {
+  return new Promise((resolve, reject) => {
+    if (!sw || !sh) { reject(new Error('Nothing to capture yet.')); return }
+    const ratio = 9 / 16
+    let cw = sw, ch = sh
+    if (sw / sh > ratio) cw = sh * ratio; else ch = sw / ratio
+    const scale = Math.min(1, COVER_MAX_W / cw)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(cw * scale)
+    canvas.height = Math.round(ch * scale)
+    try {
+      const ctx = canvas.getContext('2d')
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, canvas.width, canvas.height)
+      // toBlob throws on a cross-origin (tainted) canvas
+      canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Could not create the cover.'))), 'image/jpeg', 0.88)
+    } catch {
+      reject(new Error("This frame can't be captured. Upload an image instead."))
+    }
+  })
+}
+
+export async function imageFileToCover(file) {
+  if (!file?.type?.startsWith('image/')) throw new Error('Please choose an image (JPG, PNG or WebP).')
+  if (file.size > 10 * 1024 * 1024) throw new Error('Image is too large. Keep it under 10 MB.')
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise((res, rej) => {
+      const i = new Image()
+      i.onload = () => res(i)
+      i.onerror = () => rej(new Error('Could not read this image.'))
+      i.src = url
+    })
+    return await coverBlob(img, img.naturalWidth, img.naturalHeight)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+// Replace a reel's cover. Only the creator can do this (enforced by RLS).
+// Returns the fields to merge into the local reel object.
+export async function setReelCover(reel, uid, blob) {
+  const path = reelCoverPath(uid, reel.id)
+  const up = await supabase.storage.from(REEL_BUCKET)
+    .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false })
+  if (up.error) throw up.error
+
+  const cover_url = publicUrl(path)
+  // .select() so an RLS-blocked update (0 rows, no error) is caught instead of silently "succeeding"
+  const { data, error } = await supabase.from('Reels')
+    .update({ cover_url, thumbnail_path: path }).eq('id', reel.id).select('id')
+  if (error || !data?.length) {
+    await supabase.storage.from(REEL_BUCKET).remove([path]).then(() => {}, () => {})
+    throw error || new Error("You don't have permission to edit this reel.")
+  }
+
+  if (reel.thumbnail_path && reel.thumbnail_path !== path) {
+    supabase.storage.from(REEL_BUCKET).remove([reel.thumbnail_path]).then(() => {}, () => {})
+  }
+  return { cover_url, thumbnail_path: path, thumbnail_url: cover_url }
+}
+
 export const fmtCount = (n) => {
   n = Number(n || 0)
   if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`

@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   ArrowLeft, Waves, Utensils, Compass, Droplets, Home, Users,
   MapPin, Car, ShieldCheck, Phone, ChevronLeft, ChevronRight, Info,
@@ -8,7 +8,28 @@ import {
 import { supabase } from '../lib/supabase.js';
 import Navbar from '../components/Navbar';
 import { setPageSEO, buildTourLD } from '../lib/seo';
+import { captureAttributionFromUrl } from '../lib/attribution';
 import { PhoneCall } from "lucide-react";
+import { normaliseMatrix, hasMatrix, fromPrice, priceFor, currentSeason } from '../lib/pricing';
+
+const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+
+// "2026-12-01" → "1 Dec 2026"; parsed as local date so IST never shifts a day.
+function fmtDay(ymd, withYear = true) {
+  const [y, m, d] = String(ymd).split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-IN', {
+    day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}),
+  });
+}
+
+// Season date range: "1–17 Dec 2026", "3 Jan – 19 Jan 2027", "18 Dec 2026 – 2 Jan 2027"
+function fmtRange({ start, end }) {
+  if (start === end) return fmtDay(start);
+  const sameYear  = start.slice(0, 4) === end.slice(0, 4);
+  const sameMonth = sameYear && start.slice(5, 7) === end.slice(5, 7);
+  if (sameMonth) return `${Number(start.slice(8, 10))}–${fmtDay(end)}`;
+  return `${fmtDay(start, !sameYear)} – ${fmtDay(end)}`;
+}
 
 // True for any media URL ending in a video extension (mirrors Stays' isVideo)
 const isVideo = (url) =>
@@ -47,6 +68,7 @@ function normalise(row) {
     image:      images,
     media,
     isWomenOnly: Boolean(row.is_women_only),
+    matrix:     normaliseMatrix(row.pricing_matrix),
     cityStops:  row.city_stops    || [],
     itinerary:  row.itinerary_days || [],
     highlights: row.highlights    || [],
@@ -59,6 +81,14 @@ function normalise(row) {
 export default function TripDetails() {
   const { slug }    = useParams();
   const navigate    = useNavigate();
+  const location    = useLocation();
+
+  // ─── ATTRIBUTION: a reel's Book Now lands here with ?ref_reel=<id>. Log it (de-duped
+  // with the tap already logged in Discover) and keep it on the way to checkout.
+  const refReel = new URLSearchParams(location.search).get('ref_reel');
+  const goToCheckout = () =>
+    navigate(`/checkout/${trip.slug}${refReel ? `?ref_reel=${refReel}` : ''}`);
+  useEffect(() => { captureAttributionFromUrl(location.search); }, [location.search]);
   const [trip, setTrip]         = useState(null);
   const [loading, setLoading]   = useState(true);
   const [currentImage, setCurrentImage] = useState(0);
@@ -76,7 +106,7 @@ export default function TripDetails() {
     if (!slug) { setLoading(false); return; }
     supabase
       .from('Itineraries')
-      .select('id,slug,title,location,state,category,difficulty,duration,duration_display,price,price_per_person,tag,blurb,route,city_stops,meeting_point,highlights,inclusions,exclusions,tips,itinerary_days,images,cover_image_url,video_url,rating,review_count,max_group_size,is_women_only,created_at')
+      .select('id,slug,title,location,state,category,difficulty,duration,duration_display,price,price_per_person,tag,blurb,route,city_stops,meeting_point,highlights,inclusions,exclusions,tips,itinerary_days,images,cover_image_url,video_url,rating,review_count,max_group_size,is_women_only,gst_included,pricing_matrix,created_at')
       .eq('slug', slug)
       .eq('is_active', true)
       .single()
@@ -97,9 +127,22 @@ export default function TripDetails() {
   });
   }, [trip]);
 
-  // Every time the slide changes, reset the sound indicator to muted — a fresh
-  // video always mounts muted (browsers require muted for autoplay).
-  useEffect(() => { setMuted(true); }, [currentImage]);
+  // All slides stay mounted now (so they can slide), so videos persist between
+  // slides. On every change: mute everything, play only the active VISIBLE
+  // video (mobile copy is hidden on desktop and vice versa), pause the rest.
+  useEffect(() => {
+    setMuted(true);
+    document.querySelectorAll('video[data-slide]').forEach((v) => {
+      v.muted = true;
+      const isActive = Number(v.dataset.slide) === currentImage;
+      if (isActive && v.offsetParent !== null) {
+        const p = v.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } else {
+        v.pause();
+      }
+    });
+  }, [currentImage, trip]);
 
   const nextImage = () => {
     if (trip?.media?.length > 1) setCurrentImage(p => (p + 1) % trip.media.length);
@@ -107,16 +150,6 @@ export default function TripDetails() {
   const prevImage = () => {
     if (trip?.media?.length > 1) setCurrentImage(p => p === 0 ? trip.media.length - 1 : p - 1);
   };
-
-  // Stable ref callback (identity never changes, so re-renders don't re-fire it
-  // and clobber an unmute). Forces muted + kicks off autoplay the moment the
-  // video mounts — i.e. the instant the user slides onto the video slide.
-  const attachVideo = useCallback((node) => {
-    if (!node) return;
-    node.muted = true;
-    const p = node.play();
-    if (p && typeof p.catch === 'function') p.catch(() => {});
-  }, []);
 
   // Tap the video to toggle sound (Instagram-reel behaviour). Uses the tapped
   // element directly, so it works for whichever gallery (mobile/desktop) is shown.
@@ -143,7 +176,7 @@ export default function TripDetails() {
         description: trip.blurb,
         url: `/itinerary/${trip.slug}`,
         image: img,
-        price: trip.price_per_person,
+        price: (hasMatrix(trip.matrix) ? fromPrice(trip.matrix)?.amount : null) ?? trip.price_per_person,
         location: trip.location,
         category: trip.category,
         duration: trip.duration_display || trip.duration,
@@ -179,9 +212,14 @@ export default function TripDetails() {
   const hasTips        = trip.tips.length > 0;
   const hasRoute       = trip.route && trip.route.includes('→');
   const hasCityStops   = trip.cityStops.length > 0;
-  const displayPrice   = trip.price_per_person
-    ? `₹${Number(trip.price_per_person).toLocaleString('en-IN')} / person`
-    : (trip.price || 'On Request');
+  // Package pricing (stay type × nights × season) overrides the flat price.
+  const showRates      = hasMatrix(trip.matrix);
+  const from           = showRates ? fromPrice(trip.matrix) : null;
+  const displayPrice   = from
+    ? `From ${inr(from.amount)} / ${from.per === 'person' ? 'person' : 'room'} / night`
+    : trip.price_per_person
+      ? `₹${Number(trip.price_per_person).toLocaleString('en-IN')} / person`
+      : (trip.price || 'On Request');
 
   const currentIsVideo = isVideo(trip.media[currentImage]);
 
@@ -197,24 +235,38 @@ export default function TripDetails() {
   const renderGallery = (aspect) => (
     <div className="rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl shadow-violet-200/50">
       {trip.media.length > 0 ? (
-        <div className={`${aspect} bg-slate-900 relative`}>
-          {currentIsVideo ? (
-            <video
-              key={trip.media[currentImage]}
-              ref={attachVideo}
-              src={trip.media[currentImage]}
-              autoPlay
-              loop
-              muted
-              playsInline
-              preload="auto"
-              onClick={toggleMute}
-              className="w-full h-full object-contain cursor-pointer"
-            />
-          ) : (
-            <img src={trip.media[currentImage]} alt={trip.title}
-              className="w-full h-full object-cover transition duration-500" />
-          )}
+        <div className={`${aspect} bg-slate-900 relative overflow-hidden`}>
+          {/* Sliding track — all slides side by side; changing slide glides
+              the track so the next photo slides in instead of swapping. */}
+          <div
+            className="flex h-full w-full"
+            style={{
+              transform: `translate3d(-${currentImage * 100}%, 0, 0)`,
+              transition: 'transform 600ms cubic-bezier(0.22, 1, 0.36, 1)',
+              willChange: 'transform',
+            }}
+          >
+            {trip.media.map((src, i) => (
+              <div key={`${src}-${i}`} className="h-full w-full flex-shrink-0"
+                aria-hidden={i !== currentImage}>
+                {isVideo(src) ? (
+                  <video
+                    data-slide={i}
+                    src={src}
+                    loop
+                    muted
+                    playsInline
+                    preload={i === currentImage ? 'auto' : 'metadata'}
+                    onClick={toggleMute}
+                    className="w-full h-full object-contain cursor-pointer"
+                  />
+                ) : (
+                  <img src={src} alt={trip.title} draggable={false}
+                    className="w-full h-full object-cover" />
+                )}
+              </div>
+            ))}
+          </div>
 
           {/* Women-only ribbon on the gallery corner */}
           {trip.isWomenOnly && (
@@ -395,6 +447,11 @@ export default function TripDetails() {
                   <div>
                     <div className="text-gray-400 text-[10px] sm:text-xs uppercase tracking-wider mb-1 font-semibold">Price</div>
                     <div className="text-base sm:text-lg lg:text-xl font-bold text-violet-700">{displayPrice}</div>
+                    {showRates && (
+                      <a href="#rates" className="text-[11px] sm:text-xs font-semibold text-violet-500 hover:text-violet-700 underline underline-offset-2">
+                        See all rates & seasons
+                      </a>
+                    )}
                   </div>
                 </div>
 
@@ -435,7 +492,7 @@ export default function TripDetails() {
 
               {/* CTAs */}
               <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 opacity-0 fade-up" style={{animationDelay:'0.3s'}}>
-                <button onClick={() => navigate(`/checkout/${trip.slug}`)}
+                <button onClick={goToCheckout}
                   className="shimmer-button w-full sm:w-auto px-6 py-3 text-sm sm:px-8 sm:py-4 sm:text-base rounded-full font-semibold hover:shadow-xl transition-all cursor-pointer">
                   Book This Trip
                 </button>
@@ -510,6 +567,179 @@ export default function TripDetails() {
           </div>
         </section>
       )}
+
+      {/* ── Package rates: every season side by side ─────────────────── */}
+      {showRates && (() => {
+        const m = trip.matrix;
+        const todayYMD = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+        const nowSeason = currentSeason(m, todayYMD);
+        // One column group per season (or one "All dates" group when there are no seasons).
+        const groups = m.seasons.length ? m.seasons : [null];
+        // Season colours, matching the printed rate card: base → light, peak → warm.
+        const TONES = [
+          { head: 'bg-violet-600 text-white',  sub: 'bg-violet-50 text-violet-700',  cell: '',               dot: 'bg-violet-400' },
+          { head: 'bg-amber-500 text-white',   sub: 'bg-amber-50 text-amber-800',    cell: 'bg-amber-50/40', dot: 'bg-amber-400' },
+          { head: 'bg-orange-600 text-white',  sub: 'bg-orange-50 text-orange-800',  cell: 'bg-orange-50/40', dot: 'bg-orange-500' },
+          { head: 'bg-rose-600 text-white',    sub: 'bg-rose-50 text-rose-800',      cell: 'bg-rose-50/40', dot: 'bg-rose-500' },
+        ];
+        const tone = (i) => TONES[i % TONES.length];
+        // Stays priced the same in every season (e.g. suites "all days") get their own
+        // small table, like the printed rate card; the rest go in the season table.
+        const sameAllSeasons = (o) => m.seasons.length > 1 && m.nights.every(n => {
+          const v = m.seasons.map(s => priceFor(m, s, o.id, n));
+          return v.every(x => x === v[0]);
+        });
+        const flatOpts     = m.options.filter(sameAllSeasons);
+        const seasonalOpts = m.options.filter(o => !sameAllSeasons(o));
+        const mainOpts     = seasonalOpts.length ? seasonalOpts : m.options;
+        const tableGroups  = seasonalOpts.length ? groups : [null];
+        const label = (o) => o.per === 'unit' ? `per room · sleeps ${o.capacity}` : 'per person';
+        return (
+          <section id="rates" className="py-14 sm:py-20 bg-white scroll-mt-24">
+            <div className="max-w-6xl mx-auto px-5 sm:px-6">
+              <div className="text-center mb-8 sm:mb-10">
+                <h2 className="text-xl sm:text-2xl md:text-4xl lg:text-5xl font-bold mb-3">
+                  Package <span className="gradient-text">Rates</span>
+                </h2>
+                <p className="text-sm sm:text-base text-gray-500 max-w-xl mx-auto">
+                  {m.seasons.length > 1
+                    ? 'Final package prices for every season. Your price depends on the season of your check-in date.'
+                    : 'Final package prices.'}
+                </p>
+              </div>
+
+              {/* Rate table — scrolls sideways on phones */}
+              <div className="rounded-2xl sm:rounded-3xl border border-violet-100 shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse" style={{ minWidth: 220 + tableGroups.length * m.nights.length * 92 }}>
+                    <thead>
+                      <tr>
+                        <th rowSpan={2} className="sticky left-0 z-10 bg-violet-700 text-white text-left px-4 sm:px-5 py-3 font-semibold align-bottom">
+                          Stay
+                        </th>
+                        {tableGroups.map((s, gi) => (
+                          <th key={s ? s.id : 'all'} colSpan={m.nights.length}
+                            className={`px-3 py-2.5 font-semibold text-center border-l border-white/30 ${tone(gi).head}`}>
+                            {s ? s.name : 'All dates'}
+                            {s && nowSeason && s.id === nowSeason.id && (
+                              <span className="ml-1.5 rounded-full bg-white/25 px-1.5 py-0.5 text-[10px] font-bold align-middle">NOW</span>
+                            )}
+                          </th>
+                        ))}
+                      </tr>
+                      <tr>
+                        {tableGroups.map((s, gi) => m.nights.map((n, ni) => (
+                          <th key={`${s ? s.id : 'all'}-${n}`}
+                            className={`px-3 py-2 text-[11px] sm:text-xs font-semibold text-right whitespace-nowrap ${tone(gi).sub} ${ni === 0 ? 'border-l border-violet-100' : ''}`}>
+                            {n} Night{n > 1 ? 's' : ''}
+                          </th>
+                        )))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-violet-50">
+                      {mainOpts.map(o => (
+                        <tr key={o.id} className="hover:bg-violet-50/30 transition">
+                          <td className="sticky left-0 z-10 bg-white px-4 sm:px-5 py-3 border-r border-violet-50">
+                            <div className="font-semibold text-slate-900 whitespace-nowrap">{o.name}</div>
+                            <div className="text-[11px] text-slate-400 whitespace-nowrap">
+                              {label(o)}
+                            </div>
+                          </td>
+                          {tableGroups.map((s, gi) => m.nights.map((n, ni) => {
+                            const p = priceFor(m, s, o.id, n);
+                            return (
+                              <td key={`${s ? s.id : 'all'}-${n}`}
+                                className={`px-3 py-3 text-right font-semibold text-slate-800 whitespace-nowrap ${tone(gi).cell} ${ni === 0 ? 'border-l border-violet-100' : ''}`}>
+                                {p == null ? <span className="text-slate-300">—</span> : inr(p)}
+                              </td>
+                            );
+                          }))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-400 text-center sm:hidden">Swipe the table sideways to see every season →</p>
+
+              {/* Stays with one rate on all days (e.g. suites) */}
+              {seasonalOpts.length > 0 && flatOpts.length > 0 && (
+                <div className="mt-8 max-w-2xl">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 mb-3">
+                    {flatOpts.every(o => o.per === 'unit') ? 'Suites' : 'Other stays'} · <span className="text-violet-600">same rate in every season</span>
+                  </h3>
+                  <div className="rounded-2xl border border-violet-100 shadow-sm overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs sm:text-sm">
+                        <thead className="bg-violet-700 text-white">
+                          <tr>
+                            <th className="text-left px-4 sm:px-5 py-2.5 font-semibold">Stay</th>
+                            {m.nights.map(n => (
+                              <th key={n} className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">{n} Night{n > 1 ? 's' : ''}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-violet-50">
+                          {flatOpts.map(o => (
+                            <tr key={o.id}>
+                              <td className="px-4 sm:px-5 py-3">
+                                <div className="font-semibold text-slate-900 whitespace-nowrap">{o.name}</div>
+                                <div className="text-[11px] text-slate-400 whitespace-nowrap">{label(o)}</div>
+                              </td>
+                              {m.nights.map(n => {
+                                const p = priceFor(m, m.seasons[0], o.id, n);
+                                return (
+                                  <td key={n} className="px-3 py-3 text-right font-semibold text-slate-800 whitespace-nowrap">
+                                    {p == null ? <span className="text-slate-300">—</span> : inr(p)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Season calendar */}
+              {m.seasons.length > 0 && (
+                <div className="mt-8 grid gap-3 md:grid-cols-3">
+                  {m.seasons.map((s, gi) => (
+                    <div key={s.id} className={`rounded-2xl border p-4 ${nowSeason && s.id === nowSeason.id ? 'border-violet-300 ring-2 ring-violet-100' : 'border-violet-100'}`}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className={`w-2.5 h-2.5 rounded-full ${tone(gi).dot}`} />
+                        <h3 className="text-sm font-bold text-slate-900">{s.name}</h3>
+                        {nowSeason && s.id === nowSeason.id && (
+                          <span className="ml-auto text-[10px] font-bold text-violet-600">NOW</span>
+                        )}
+                      </div>
+                      <ul className="space-y-1 text-xs sm:text-sm text-slate-600">
+                        {s.ranges.map((r, i) => <li key={i}>{fmtRange(r)}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="mt-6 text-[11px] sm:text-xs text-slate-500 leading-relaxed text-center max-w-3xl mx-auto">
+                Prices are for the whole package.{' '}
+                {m.notes && <>{m.notes} · </>}
+                {trip.gst_included ? 'GST included.' : 'GST extra, added at checkout.'}
+                {m.seasons.length > 1 && ' If your stay spans two seasons, the higher rate applies.'}
+              </p>
+
+              <div className="mt-6 text-center">
+                <button onClick={goToCheckout}
+                  className="shimmer-button px-6 py-3 text-sm sm:px-8 sm:text-base rounded-full font-semibold shadow-lg cursor-pointer">
+                  Choose your dates & book
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ── Highlights ──────────────────────────────────────────────── */}
       {hasHighlights && (
@@ -638,7 +868,7 @@ export default function TripDetails() {
               : 'Limited slots available. Reach out to secure your adventure.'}
           </p>
           <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-4 justify-center opacity-0 fade-up">
-            <button onClick={() => navigate(`/checkout/${trip.slug}`)}
+            <button onClick={goToCheckout}
               className="shimmer-button w-full sm:w-auto px-6 py-3 text-sm sm:px-10 sm:py-4 sm:text-base rounded-full font-semibold shadow-xl cursor-pointer">
               Book Your Adventure
             </button>

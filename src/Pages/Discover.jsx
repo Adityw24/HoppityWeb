@@ -9,6 +9,7 @@ import { fetchSavedReelIds, setReelSaved } from '../lib/reelsaves'
 import Navbar from '../components/Navbar'
 import ReelCard from '../components/ReelCard'
 import ReelComments from '../components/ReelComments'
+import { logReelClick } from '../lib/attribution';
 
 const PAGE = 8
 const NAV_H = 68   // fixed Navbar height in px
@@ -120,16 +121,16 @@ export default function Discover() {
     catch (e) { console.error('save:', e); apply(!save) }
   }
 
-  // Book now → checkout of the trip this reel is linked to.
-  // The reel id is remembered (localStorage, 30-day window) so the booking can be attributed
-  // to the creator even if the user logs in first or comes back later.
+  // Book now → the trip's itinerary page first (details, days, inclusions), then checkout.
+  // logReelClick saves the click on the server (attribution_events) with this browser's
+  // anon_id and the user's id. That record drives attribution, not the URL or localStorage,
+  // so the viewer can browse the itinerary, log in, or come back up to 30 days later
+  // and the creator still gets credit. ?ref_reel stays in the URL for shareable links only.
   const bookNow = (reel) => {
     const slug = reel.tour?.slug
     if (!slug) return
-    try {
-      localStorage.setItem('ref_reel', JSON.stringify({ id: reel.id, at: Date.now() }))
-    } catch { /* storage blocked: the query param below still carries it */ }
-    navigate(`/checkout/${slug}?ref_reel=${reel.id}`)
+    logReelClick(reel.id)
+    navigate(`/itinerary/${slug}?ref_reel=${reel.id}`)
   }
 
   const sectionStyle = { height: '100%' }

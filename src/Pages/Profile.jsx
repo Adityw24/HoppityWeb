@@ -4,7 +4,8 @@ import {
   LogOut, Camera, MapPin, Calendar, Users, Star,
   Bookmark, MessageSquare, Heart, Clock, Edit3,
   Check, X, PenSquare, ArrowRight, Award, AlertTriangle,
-  ArrowLeft, BadgeCheck, Handshake, ShieldCheck, Crown, Film
+  BadgeCheck, Handshake, ShieldCheck, Crown, Film,
+  LayoutGrid, Settings, Play,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { AVATAR_BUCKET, avatarPath } from '../lib/storage'
@@ -14,7 +15,10 @@ import Navbar from '../components/Navbar'
 import AdminApplications from '../components/AdminApplications'
 import ReelsGrid from '../components/ReelsGrid'
 import ReelUploadModal from '../components/ReelUploadModal'
-import { REEL_COLS, byCreator, hydrateReels, fetchCanPostReels } from '../lib/reels'
+import { REEL_COLS, byCreator, hydrateReels, fetchCanPostReels, fmtCount } from '../lib/reels'
+import ReelThumb from '../components/ReelThumb'
+import bannerImg from '../assets/hero.jpg'
+
 
 function badgeColors(tier) {
   switch (tier) {
@@ -85,10 +89,10 @@ export default function ProfilePage() {
   const [searchParams] = useSearchParams()
   const avatarInputRef = useRef(null)
 
-  // Old links (?tab=reels / ?tab=stories) keep working after the rename.
+  // Old links (?tab=reels / ?tab=stories) keep working after the rename. No ?tab → dashboard overview.
   const [tab, setTab] = useState(() => {
     const t = searchParams.get('tab')
-    return ({ reels: 'content', stories: 'blogs' })[t] || t || 'content'
+    return ({ reels: 'content', stories: 'blogs' })[t] || t || 'overview'
   })
   const [bookings, setBookings]     = useState([])
   const [savedTours, setSavedTours] = useState([])
@@ -422,6 +426,7 @@ export default function ProfilePage() {
   )
 
   const displayName = profile?.full_name || profile?.username || user.email?.split('@')[0] || 'Traveller'
+  const firstName = displayName.split(' ')[0]
   const initials = displayName.slice(0, 2).toUpperCase()
 
   // Users may not have a member_since column (or it may be null on older rows).
@@ -430,237 +435,254 @@ export default function ProfilePage() {
 
   const tripsCount = bookings.length
 
+  // ── Dashboard numbers ─────────────────────────────────────────────────────
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const upcoming = bookings
+    .filter(b => b.status !== 'cancelled' && b.booking_date && new Date(b.booking_date) >= today)
+    .sort((a, b) => new Date(a.booking_date) - new Date(b.booking_date))
+  const reelViews = myReels.reduce((n, r) => n + (r.views_count || 0), 0)
+  const publishedPosts = myPosts.filter(p => p.status === 'approved').length
+  const draftPosts = myPosts.filter(p => p.status === 'draft').length
+
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+  const greetEmoji = hour < 12 ? '☀️' : hour < 17 ? '🌤️' : '🌙'
+
   const TABS = [
-    { id: 'content', label: 'My Content', count: myReels.length },
-    { id: 'blogs',   label: 'My Blogs',   count: myPosts.length },
-    { id: 'trips',   label: 'Trips',      count: tripsCount },
-    { id: 'saved',   label: 'Saved',      count: savedTours.length },
-    { id: 'reviews', label: 'Reviews',    count: reviews.length },
-    { id: 'badges',  label: 'Badges',     count: badges.length },
+    { id: 'overview', label: 'Overview',   Icon: LayoutGrid },
+    { id: 'content',  label: 'My Content', Icon: Film,      count: myReels.length },
+    { id: 'blogs',    label: 'My Blogs',   Icon: PenSquare, count: myPosts.length },
+    { id: 'trips',    label: 'Trips',      Icon: Calendar,  count: tripsCount },
+    { id: 'saved',    label: 'Saved',      Icon: Bookmark,  count: savedTours.length },
+    { id: 'reviews',  label: 'Reviews',    Icon: Star,      count: reviews.length },
+    { id: 'badges',   label: 'Badges',     Icon: Award,     count: badges.length },
+    ...(adminInfo ? [{ id: 'applications', label: 'Applications', Icon: ShieldCheck }] : []),
   ]
+  const activeTab = TABS.find(t => t.id === tab) || TABS[0]
+
+  const logout = async () => {
+    try { await signOut?.() } finally { navigate('/') }
+  }
+
+  const card = 'rounded-3xl bg-white ring-1 ring-slate-100 shadow-[0_8px_30px_-14px_rgba(76,29,149,0.18)]'
+  const rightColumn = (
+    <>
+      <QuickActions canPostReels={canPostReels} onUpload={() => setUploadOpen(true)} />
+      <Upcoming trips={upcoming} onSeeAll={() => setTab('trips')} card={card} />
+      {memberSince && (
+        <div className="rounded-3xl bg-violet-50 p-5 ring-1 ring-violet-100">
+          <p className="font-serif text-3xl leading-none text-violet-300">“</p>
+          <p className="mt-1 text-sm font-medium text-slate-700">Collect stories, not souvenirs.</p>
+          <p className="mt-3 text-[11px] text-slate-400">
+            Exploring with Hoppity since {new Date(memberSince).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
+          </p>
+        </div>
+      )}
+    </>
+  )
 
   return (
-    <div className="min-h-screen bg-[#f7f1ff]">
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-white">
       <Navbar />
 
       {toast && (
-        <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-5 py-3 rounded-2xl shadow-xl text-sm font-semibold transition-all animate-fade-in ${
+        <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-2.5 px-5 py-3 rounded-2xl shadow-xl text-sm font-semibold transition-all animate-fade-in ${
           toast.type === 'err' ? 'bg-red-600 text-white' : 'bg-slate-900 text-white'
         }`}>
           {toast.type === 'err' ? '✗' : '✓'} {toast.msg}
         </div>
       )}
 
-      <div className="max-w-3xl mx-auto px-4 pt-28 pb-20">
-        <div className="mb-5 flex justify-start">
-          <Link to="/">
-          <button
-            type="button"
-            aria-label="Back to home"
-            className="grid h-11 w-11 place-items-center rounded-full bg-white/70 text-slate-600 ring-1 ring-violet-200/70 backdrop-blur transition hover:bg-white hover:text-violet-700 cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          </Link>
-        </div>
+      {/* Full-width app shell below the fixed Navbar */}
+      <main className="relative flex min-h-0 w-full flex-1 flex-col pt-24">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr] border-t border-slate-100 lg:grid-cols-[240px_1fr] lg:grid-rows-1 xl:grid-cols-[240px_1fr_340px]">
 
-        {/* Load errors — never fail silently again */}
-        {loadErrors.length > 0 && (
-          <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-red-800">Some data couldn't be loaded</p>
-                <ul className="mt-1 space-y-0.5">
-                  {loadErrors.map((e, i) => (
-                    <li key={i} className="text-xs text-red-700 break-words">• {e}</li>
-                  ))}
-                </ul>
-                <button onClick={loadAll} className="mt-2 text-xs font-bold text-red-800 underline cursor-pointer">
-                  Retry
+          {/* ═════════ Sidebar ═════════ */}
+          <aside className="border-b border-slate-100 bg-white lg:flex lg:flex-col lg:border-b-0 lg:border-r lg:bg-slate-50 lg:px-4 lg:py-6">
+            <p className="mb-3 hidden px-3 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 lg:block">My Profile</p>
+            <nav className="flex gap-1 overflow-x-auto px-2 py-2 lg:flex-col lg:gap-1 lg:overflow-visible lg:p-0">
+              {TABS.map(t => (
+                <button key={t.id} onClick={() => setTab(t.id)}
+                  className={`flex flex-shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-sm transition ${
+                    tab === t.id
+                      ? 'bg-violet-100/80 font-semibold text-violet-800'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}>
+                  <t.Icon className="h-4 w-4" />
+                  <span className="flex-1 text-left">{t.label}</span>
+                  {t.count > 0 && (
+                    <span className={`rounded-full px-1.5 text-[10px] font-bold ${tab === t.id ? 'bg-white text-violet-700' : 'bg-slate-100 text-slate-500'}`}>{t.count}</span>
+                  )}
                 </button>
-              </div>
-              <button onClick={() => setLoadErrors([])} className="text-red-400 hover:text-red-600 cursor-pointer flex-shrink-0">
-                <X className="w-3.5 h-3.5" />
+              ))}
+            </nav>
+
+            <div className="mt-auto hidden space-y-1 border-t border-slate-100 pt-4 lg:block">
+              <Link to="/settings" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-500 transition hover:bg-slate-50 hover:text-slate-800">
+                <Settings className="h-4 w-4" /> Settings
+              </Link>
+              <button onClick={logout} className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm text-slate-500 transition hover:bg-red-50 hover:text-red-600">
+                <LogOut className="h-4 w-4" /> Log out
               </button>
             </div>
-          </div>
-        )}
+          </aside>
 
-        {/* Profile card */}
-        <div className="bg-white rounded-3xl border border-violet-100 p-6 mb-5 shadow-sm">
-          <div className="flex items-start gap-5">
-            <div className="relative flex-shrink-0">
-              <div className="w-20 h-20 rounded-2xl overflow-hidden bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center text-white text-2xl font-black">
-                {profile?.profile_pic
-                  ? <img src={profile.profile_pic} alt="" className="w-full h-full object-cover" />
-                  : initials}
+          {/* ═════════ Main ═════════ */}
+          <section className="min-h-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 lg:px-10 lg:py-8">
+            {/* Greeting header */}
+            <header className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm text-slate-500">{greeting},</p>
+                <h1 className="mt-0.5 truncate text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                  {firstName} <span className="align-middle text-2xl">{greetEmoji}</span>
+                </h1>
+                <RoleBadges profile={profile} partner={partner} adminInfo={adminInfo} />
+                <p className="mt-1.5 text-sm text-slate-500">
+                  {upcoming.length
+                    ? <>Your next trip is <span className="font-semibold text-slate-700">{upcoming[0].Itineraries?.title || 'coming up'}</span>. Get packing!</>
+                    : 'Where to next? Your next adventure is a tap away.'}
+                </p>
               </div>
-              <button onClick={() => avatarInputRef.current?.click()} disabled={avatarUploading}
-                className="absolute -bottom-1.5 -right-1.5 w-8 h-8 bg-violet-700 rounded-full flex items-center justify-center border-2 border-white cursor-pointer hover:bg-violet-800 active:scale-95 transition shadow-md disabled:opacity-50"
-                title="Change profile photo">
-                {avatarUploading
-                  ? <div className="w-3.5 h-3.5 border border-white/50 border-t-white rounded-full animate-spin" />
-                  : <Camera className="w-4 h-4 text-white" />}
-              </button>
-              <input ref={avatarInputRef} type="file" accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
-                className="hidden" onChange={e => e.target.files?.[0] && uploadAvatar(e.target.files[0])} />
-            </div>
-
-            <div className="flex-1 min-w-0">
-              {editing ? (
-                <div className="space-y-2.5">
-                  <input value={editForm.full_name} onChange={e => setEditForm(f => ({ ...f, full_name: e.target.value }))}
-                    placeholder="Your name"
-                    className="w-full text-base font-bold border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-violet-400" />
-                  <input value={editForm.location} onChange={e => setEditForm(f => ({ ...f, location: e.target.value }))}
-                    placeholder="Location (e.g. Mumbai, India)"
-                    className="w-full text-sm border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-violet-400" />
-                  <textarea value={editForm.bio} onChange={e => setEditForm(f => ({ ...f, bio: e.target.value }))}
-                    placeholder="Short bio…" rows={3} maxLength={200}
-                    className="w-full text-sm border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-violet-400 resize-none" />
-                  <div className="flex gap-2">
-                    <button onClick={saveProfile} disabled={savingProfile}
-                      className="flex items-center gap-1.5 bg-violet-700 text-white text-sm font-semibold px-4 py-2 rounded-xl hover:bg-violet-800 transition cursor-pointer disabled:opacity-50">
-                      <Check className="w-3.5 h-3.5" />{savingProfile ? 'Saving…' : 'Save'}
-                    </button>
-                    <button onClick={() => setEditing(false)}
-                      className="flex items-center gap-1.5 bg-slate-100 text-slate-700 text-sm font-semibold px-4 py-2 rounded-xl hover:bg-slate-200 transition cursor-pointer">
-                      <X className="w-3.5 h-3.5" /> Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xl font-black text-slate-900">{displayName}</h2>
-                  </div>
-                  <RoleBadges profile={profile} partner={partner} adminInfo={adminInfo} />
-                  {profile?.location && (
-                    <p className="flex items-center gap-1 text-xs text-slate-400 mt-1">
-                      <MapPin className="w-3 h-3" />{profile.location}
-                    </p>
-                  )}
-
-                  {profile?.bio && (
-                    <p className="text-sm text-slate-600 mt-2 leading-relaxed">{profile.bio}</p>
-                  )}
-
-                  {memberSince && (
-                    <p className="text-xs text-slate-400 mt-1.5">
-                      Member since {new Date(memberSince).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-            {!editing && (
-              <div className="flex flex-col gap-2 flex-shrink-0">
+              <div className="flex flex-shrink-0 items-center gap-4">
                 <button onClick={() => setEditing(true)}
-                  className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-violet-700 bg-slate-50 border border-slate-200 hover:border-violet-300 px-3 py-2 rounded-xl transition cursor-pointer">
-                  <Edit3 className="w-3.5 h-3.5" /> Edit
+                  className="hidden cursor-pointer items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 transition hover:text-violet-700 hover:ring-violet-300 sm:inline-flex">
+                  <Edit3 className="h-3.5 w-3.5" /> Edit profile
                 </button>
+                <div className="relative">
+                  <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full bg-violet-600 text-2xl font-black text-white ring-4 ring-white shadow-lg sm:h-28 sm:w-28 sm:text-3xl">
+                    {profile?.profile_pic
+                      ? <img src={profile.profile_pic} alt="" className="h-full w-full object-cover" />
+                      : initials}
+                  </div>
+                  <button onClick={() => avatarInputRef.current?.click()} disabled={avatarUploading}
+                    className="absolute bottom-0.5 right-0.5 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-violet-700 text-white ring-[3px] ring-white transition hover:bg-violet-800 disabled:opacity-50 sm:bottom-1 sm:right-1"
+                    title="Change profile photo">
+                    {avatarUploading
+                      ? <div className="h-3.5 w-3.5 animate-spin rounded-full border border-white/50 border-t-white" />
+                      : <Camera className="h-4 w-4" />}
+                  </button>
+                  <input ref={avatarInputRef} type="file" accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
+                    className="hidden" onChange={e => e.target.files?.[0] && uploadAvatar(e.target.files[0])} />
+                </div>
+              </div>
+            </header>
+
+            {/* Load errors — never fail silently again */}
+            {loadErrors.length > 0 && (
+              <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-red-800">Some data couldn't be loaded</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {loadErrors.map((e, i) => <li key={i} className="text-xs text-red-700 break-words">• {e}</li>)}
+                    </ul>
+                    <button onClick={loadAll} className="mt-2 text-xs font-bold text-red-800 underline cursor-pointer">Retry</button>
+                  </div>
+                  <button onClick={() => setLoadErrors([])} className="text-red-400 hover:text-red-600 cursor-pointer flex-shrink-0">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
-          </div>
 
-          <div className="grid grid-cols-4 gap-2 mt-5 pt-4 border-t border-slate-50">
-            {[
-              { label: 'Trips',     v: tripsCount },
-              { label: 'Reviews',   v: profile?.reviews_count  || reviews.length },
-              { label: 'Saved',     v: profile?.wishlist_count || savedTours.length },
-              { label: 'Followers', v: profile?.followers_count || 0 },
-            ].map(s => (
-              <div key={s.label} className="text-center">
-                <div className="text-xl font-black text-slate-900">{s.v}</div>
-                <div className="text-xs text-slate-400 mt-0.5">{s.label}</div>
+            {loading ? (
+              <div className="mt-6 space-y-4 animate-pulse">
+                <div className="h-48 rounded-3xl bg-violet-100/70" />
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[...Array(4)].map((_, i) => <div key={i} className="h-32 rounded-2xl bg-violet-100/50" />)}</div>
               </div>
-            ))}
-          </div>
-        </div>
+            ) : tab === 'overview' ? (
+              <div className="mt-6 space-y-6">
+                <HeroCard partner={partner} adminInfo={adminInfo} canPostReels={canPostReels}
+                  onUpload={() => setUploadOpen(true)} onApplications={() => setTab('applications')} />
 
-        {/* Admins & founders: partner application review queue.
-            Everyone else: become a creator / curator / property partner. */}
-        {!loading && (adminInfo
-          ? <AdminApplications isFounder={!!adminInfo.is_founder} onToast={showToast} />
-          : <PartnerCard partner={partner} />)}
+                <div>
+                  <SectionHead title="Your journey" action="View trips" onAction={() => setTab('trips')} />
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <StatTile tone="violet" Icon={Calendar} value={tripsCount} label="Trips"
+                      sub={upcoming.length ? `${upcoming.length} upcoming` : 'None upcoming'} onClick={() => setTab('trips')} />
+                    <StatTile tone="sky" Icon={Film} value={myReels.length} label="Reels"
+                      sub={`${fmtCount(reelViews)} views`} onClick={() => setTab('content')} />
+                    <StatTile tone="orange" Icon={PenSquare} value={myPosts.length} label="Blogs"
+                      sub={`${publishedPosts} live${draftPosts ? ` · ${draftPosts} drafts` : ''}`} onClick={() => setTab('blogs')} />
+                    <StatTile tone="rose" Icon={Heart} value={profile?.followers_count || 0} label="Followers"
+                      sub={`${savedTours.length} saved · ${reviews.length} reviews`} onClick={() => setTab('saved')} />
+                  </div>
+                </div>
 
-        {/* Write CTA */}
-        <Link to="/write" className="flex items-center gap-3 bg-violet-700 text-white rounded-2xl px-5 py-4 mb-5 hover:bg-violet-800 transition group shadow-sm">
-          <PenSquare className="w-5 h-5 flex-shrink-0" />
-          <div className="flex-1">
-            <p className="font-bold text-sm">Write a blog</p>
-            <p className="text-violet-200 text-xs">Share your travel experience with the community</p>
-          </div>
-          <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition flex-shrink-0" />
-        </Link>
+                <RecentStrip reels={myReels} saved={savedTours} onOpenContent={() => setTab('content')} onOpenSaved={() => setTab('saved')} />
 
-        {/* Tabs */}
-        <div className="flex gap-1 bg-white rounded-2xl border border-violet-100 p-1 mb-5 overflow-x-auto">
-          {TABS.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
-                tab === t.id ? 'bg-violet-700 text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'
-              }`}>
-              {t.label}
-              {t.count > 0 && (
-                <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${tab === t.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>{t.count}</span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        {loading ? (
-          <div className="space-y-3">{[...Array(3)].map((_, i) => <div key={i} className="h-28 rounded-2xl bg-white border border-violet-100 animate-pulse" />)}</div>
-        ) : (
-          <>
-            {/* Trips — every booking this user made, newest first */}
-            {tab === 'trips' && (bookings.length === 0
-              ? <EmptyState icon="📅" title="No trips yet" sub="Book a tour and it shows up here" cta="/itineraries" ctaLabel="Browse tours" />
-              : <div className="space-y-3">{bookings.map(b => <BookingCard key={b.id} booking={b} onCancel={cancelBooking} />)}</div>)}
-
-            {tab === 'saved'   && (savedTours.length === 0
-              ? <EmptyState icon="🔖" title="No saved tours" sub="Bookmark tours from the listing to save them here" cta="/itineraries" ctaLabel="Browse tours" />
-              : <div className="grid gap-3 sm:grid-cols-2">{savedTours.map(t => <SavedCard key={t.id} tour={t} onRemove={() => deleteSaved(t.id)} />)}</div>)}
-            {tab === 'reviews' && (reviews.length === 0
-              ? <EmptyState icon="⭐" title="No reviews yet" sub="Complete a tour to leave a verified review" cta="/itineraries" ctaLabel="Browse tours" />
-              : <div className="space-y-3">{reviews.map(r => <ReviewCard key={r.id} review={r} />)}</div>)}
-            {/* My Content — Instagram-style grid of this user's reels */}
-            {tab === 'content' && (
-              <>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-bold text-slate-700">My Content</h3>
-                  {canPostReels && (
+                {/* Right column folds in here below xl */}
+                <div className="grid gap-4 sm:grid-cols-2 xl:hidden">{rightColumn}</div>
+              </div>
+            ) : (
+              <div className="mt-6">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+                    <activeTab.Icon className="h-5 w-5 text-violet-600" /> {activeTab.label}
+                  </h2>
+                  {tab === 'content' && canPostReels && (
                     <button onClick={() => setUploadOpen(true)}
-                      className="flex items-center gap-1.5 text-xs font-bold text-violet-700 bg-violet-50 border border-violet-200 px-3 py-1.5 rounded-xl hover:bg-violet-100 transition cursor-pointer">
+                      className="flex cursor-pointer items-center gap-1.5 rounded-full bg-violet-700 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-violet-800">
                       <Film className="w-3.5 h-3.5" /> Upload reel
                     </button>
                   )}
+                  {tab === 'blogs' && (
+                    <Link to="/write" className="flex items-center gap-1.5 rounded-full bg-violet-700 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-violet-800">
+                      <PenSquare className="w-3.5 h-3.5" /> New blog
+                    </Link>
+                  )}
                 </div>
-                <ReelsGrid reels={myReels} setReels={setMyReels} user={user} isOwner
-                  emptyAction={canPostReels
-                    ? <button onClick={() => setUploadOpen(true)} className="inline-block mt-5 text-sm font-bold text-violet-700 hover:underline cursor-pointer">Upload your first reel →</button>
-                    : <Link to="/partner" className="inline-block mt-5 text-sm font-bold text-violet-700 hover:underline">Become a creator to post reels →</Link>} />
-              </>
-            )}
-            {/* My Blogs — everything this user has written, with its review status */}
-            {tab === 'blogs' && (
-              <>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-bold text-slate-700">My Blogs</h3>
-                  <Link to="/write" className="flex items-center gap-1.5 text-xs font-bold text-violet-700 bg-violet-50 border border-violet-200 px-3 py-1.5 rounded-xl hover:bg-violet-100 transition">
-                    <PenSquare className="w-3.5 h-3.5" /> New blog
-                  </Link>
-                </div>
-                {myPosts.length === 0
+
+                {tab === 'trips' && (bookings.length === 0
+                  ? <EmptyState icon="📅" title="No trips yet" sub="Book a tour and it shows up here" cta="/itineraries" ctaLabel="Browse tours" />
+                  : <div className="grid gap-3 2xl:grid-cols-2">{bookings.map(b => <BookingCard key={b.id} booking={b} onCancel={cancelBooking} />)}</div>)}
+
+                {tab === 'saved' && (savedTours.length === 0
+                  ? <EmptyState icon="🔖" title="No saved tours" sub="Bookmark tours from the listing to save them here" cta="/itineraries" ctaLabel="Browse tours" />
+                  : <div className="grid gap-3 sm:grid-cols-2">{savedTours.map(t => <SavedCard key={t.id} tour={t} onRemove={() => deleteSaved(t.id)} />)}</div>)}
+
+                {tab === 'reviews' && (reviews.length === 0
+                  ? <EmptyState icon="⭐" title="No reviews yet" sub="Complete a tour to leave a verified review" cta="/itineraries" ctaLabel="Browse tours" />
+                  : <div className="space-y-3">{reviews.map(r => <ReviewCard key={r.id} review={r} />)}</div>)}
+
+                {tab === 'content' && (
+                  <ReelsGrid reels={myReels} setReels={setMyReels} user={user} isOwner
+                    emptyAction={canPostReels
+                      ? <button onClick={() => setUploadOpen(true)} className="inline-block mt-5 text-sm font-bold text-violet-700 hover:underline cursor-pointer">Upload your first reel →</button>
+                      : <Link to="/partner" className="inline-block mt-5 text-sm font-bold text-violet-700 hover:underline">Become a creator to post reels →</Link>} />
+                )}
+
+                {tab === 'blogs' && (myPosts.length === 0
                   ? <EmptyState icon="✍️" title="No blogs yet" sub="Everything you write shows up here" cta="/write" ctaLabel="Write a blog" />
-                  : <div className="space-y-3">{myPosts.map(p => <StoryCard key={p.id} post={p} onDelete={() => deletePost(p.id)} />)}</div>}
-              </>
+                  : <div className="grid gap-3 2xl:grid-cols-2">{myPosts.map(p => <StoryCard key={p.id} post={p} onDelete={() => deletePost(p.id)} />)}</div>)}
+
+                {tab === 'badges' && <BadgesSection badges={badges} />}
+
+                {tab === 'applications' && adminInfo && (
+                  <AdminApplications isFounder={!!adminInfo.is_founder} onToast={showToast} />
+                )}
+              </div>
             )}
-            {tab === 'badges' && <BadgesSection badges={badges} />}
-          </>
-        )}
-      </div>
+
+            {/* Mobile-only account links (the sidebar footer is desktop-only) */}
+            <div className="mt-8 flex flex-wrap gap-2 border-t border-slate-100 pt-4 lg:hidden">
+              <Link to="/settings" className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600"><Settings className="h-3.5 w-3.5" /> Settings</Link>
+              <button onClick={() => setEditing(true)} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600"><Edit3 className="h-3.5 w-3.5" /> Edit profile</button>
+              <button onClick={logout} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-600"><LogOut className="h-3.5 w-3.5" /> Log out</button>
+            </div>
+          </section>
+
+          {/* ═════════ Right column (xl+) ═════════ */}
+          <aside className="hidden min-h-0 space-y-5 overflow-y-auto border-l border-slate-100 bg-slate-50 px-6 py-8 xl:block">
+            {rightColumn}
+          </aside>
+        </div>
+      </main>
+
+      {editing && (
+        <EditProfileModal form={editForm} setForm={setEditForm} saving={savingProfile}
+          onSave={saveProfile} onClose={() => setEditing(false)} />
+      )}
 
       {uploadOpen && (
         <ReelUploadModal user={user} onClose={() => setUploadOpen(false)}
@@ -671,6 +693,263 @@ export default function ProfilePage() {
             showToast('Reel posted ✓')
           }} />
       )}
+    </div>
+  )
+}
+
+/* ───────────────────────── dashboard pieces ───────────────────────── */
+
+function SectionHead({ title, action, onAction }) {
+  return (
+    <div className="mb-3 flex items-center justify-between">
+      <h3 className="text-[15px] font-bold text-slate-900">{title}</h3>
+      {action && <button onClick={onAction} className="cursor-pointer text-xs font-semibold text-violet-600 hover:text-violet-800">{action}</button>}
+    </div>
+  )
+}
+
+const TONES = {
+  violet: { bg: 'bg-violet-50',  ring: 'ring-violet-100',  icon: 'bg-violet-100 text-violet-700',   bar: 'bg-violet-500' },
+  sky:    { bg: 'bg-sky-50',     ring: 'ring-sky-100',     icon: 'bg-sky-100 text-sky-700',         bar: 'bg-sky-500' },
+  orange: { bg: 'bg-orange-50',  ring: 'ring-orange-100',  icon: 'bg-orange-100 text-orange-600',   bar: 'bg-orange-500' },
+  rose:   { bg: 'bg-rose-50',    ring: 'ring-rose-100',    icon: 'bg-rose-100 text-rose-600',       bar: 'bg-rose-500' },
+  green:  { bg: 'bg-emerald-50', ring: 'ring-emerald-100', icon: 'bg-emerald-100 text-emerald-700', bar: 'bg-emerald-500' },
+}
+
+function StatTile({ tone, Icon, value, label, sub, onClick }) {
+  const t = TONES[tone]
+  return (
+    <button onClick={onClick}
+      className={`group cursor-pointer rounded-2xl ${t.bg} p-4 text-left ring-1 ${t.ring} transition hover:-translate-y-0.5 hover:shadow-md`}>
+      <span className={`grid h-9 w-9 place-items-center rounded-full ${t.icon}`}><Icon className="h-4 w-4" /></span>
+      <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900">{fmtCount(value)}</p>
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
+        <span className={`h-1.5 w-1.5 rounded-full ${t.bar}`} />{sub}
+      </p>
+    </button>
+  )
+}
+
+// Banner card. Copy depends on where the user is in the partner programme.
+function HeroCard({ partner, adminInfo, canPostReels, onUpload, onApplications }) {
+  const granted = partner.roles.map(r => r.role)
+  const onHold  = partner.applications.filter(a => a.status === 'on_hold')
+  const pending = partner.applications.filter(a => a.status === 'pending')
+
+  let eyebrow, title, cta
+  if (adminInfo) {
+    eyebrow = adminInfo.is_founder ? 'Founder' : 'Admin'
+    title = 'Review new partner applications'
+    cta = { label: 'Open applications', onClick: onApplications, Icon: ShieldCheck }
+  } else if (onHold.length) {
+    eyebrow = 'Action needed'
+    title = `Your ${joinRoles(onHold.map(a => a.role))} application needs an update`
+    cta = { label: 'Update application', to: '/partner', Icon: AlertTriangle }
+  } else if (pending.length) {
+    eyebrow = 'Under review'
+    title = `Your ${joinRoles(pending.map(a => a.role))} application is with our team`
+    cta = { label: 'View application', to: '/partner', Icon: Clock }
+  } else if (granted.length) {
+    eyebrow = `Verified ${joinRoles(granted)}`
+    title = 'Share your next adventure with the community'
+    cta = canPostReels
+      ? { label: 'Upload a reel', onClick: onUpload, Icon: Film }
+      : { label: 'Write a blog', to: '/write', Icon: PenSquare }
+  } else {
+    eyebrow = 'Hoppity partners'
+    title = 'Share trips you love and earn on every booking'
+    cta = { label: 'Become a creator', to: '/partner', Icon: Handshake }
+  }
+
+  const btn = 'inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-bold text-slate-900 shadow-lg transition hover:scale-[1.03] cursor-pointer'
+  return (
+    <div className="relative h-52 overflow-hidden rounded-3xl bg-slate-800 sm:h-56">
+      <img src={bannerImg} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_80%]" />
+      <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-900/45 to-transparent" />
+      <div className="relative flex h-full max-w-md flex-col justify-center px-6 sm:px-8">
+        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/70">{eyebrow}</p>
+        <h2 className="mt-2 text-xl font-semibold leading-snug text-white sm:text-[26px]">{title}</h2>
+        <div className="mt-4">
+          {cta.to
+            ? <Link to={cta.to} className={btn}><cta.Icon className="h-3.5 w-3.5" />{cta.label}</Link>
+            : <button onClick={cta.onClick} className={btn}><cta.Icon className="h-3.5 w-3.5" />{cta.label}</button>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// First line of the caption without #hashtags, falling back to location / tour.
+const reelTitle = (r) => {
+  const cap = String(r.caption || '').split('\n')[0].replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s+/g, ' ').trim()
+  return cap || r.location || r.tour?.title || 'Reel'
+}
+
+// "Recent" row: your latest reels, else saved tours, else starter suggestions.
+function RecentStrip({ reels, saved, onOpenContent, onOpenSaved }) {
+  let title, action, onAction, items
+  if (reels.length) {
+    title = 'Your latest reels'; action = 'See all'; onAction = onOpenContent
+    items = reels.slice(0, 3).map(r => ({
+      key: r.id, onClick: onOpenContent, media: <ReelThumb reel={r} />,
+      // Caption first (what creators actually fill in), then location / linked tour
+      name: reelTitle(r), sub: `${fmtCount(r.views_count)} views · ${fmtCount(r.likes_count)} likes`,
+    }))
+  } else if (saved.length) {
+    title = 'Saved for later'; action = 'See all'; onAction = onOpenSaved
+    items = saved.slice(0, 3).map(t => ({
+      key: t.id, to: `/itinerary/${t.slug}`,
+      media: t.cover_image_url ? <img src={t.cover_image_url} alt="" className="h-full w-full object-cover" /> : null,
+      name: t.title, sub: [t.location, t.duration_display].filter(Boolean).join(' · '),
+    }))
+  } else {
+    title = 'Get started'
+    items = [
+      { key: 'tours', to: '/itineraries', emoji: '🏔️', name: 'Browse tours', sub: 'Curated offbeat trips' },
+      { key: 'reels', to: '/discover', emoji: '🎬', name: 'Watch reels', sub: 'Trips through creators’ eyes' },
+      { key: 'write', to: '/write', emoji: '✍️', name: 'Write a blog', sub: 'Share a travel story' },
+    ]
+  }
+
+  return (
+    <div>
+      <SectionHead title={title} action={action} onAction={onAction} />
+      <div className="grid gap-3 sm:grid-cols-3">
+        {items.map(it => {
+          const inner = (
+            <>
+              <div className="h-28 overflow-hidden bg-gradient-to-br from-violet-100 to-fuchsia-100">
+                {it.media || <div className="grid h-full place-items-center text-4xl">{it.emoji}</div>}
+              </div>
+              <div className="flex items-center gap-2 p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-900">{it.name}</p>
+                  {it.sub && <p className="truncate text-[11px] text-slate-400">{it.sub}</p>}
+                </div>
+                <span className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500 transition group-hover:bg-violet-600 group-hover:text-white">
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </div>
+            </>
+          )
+          const cls = 'group block overflow-hidden rounded-2xl bg-white text-left ring-1 ring-slate-100 transition hover:-translate-y-0.5 hover:shadow-lg hover:shadow-violet-950/10'
+          return it.to
+            ? <Link key={it.key} to={it.to} className={cls}>{inner}</Link>
+            : <button key={it.key} onClick={it.onClick} className={`${cls} w-full cursor-pointer`}>{inner}</button>
+        })}
+      </div>
+    </div>
+  )
+}
+
+function QuickActions({ canPostReels, onUpload }) {
+  const items = [
+    canPostReels
+      ? { label: 'Upload reel', Icon: Film, tone: 'green', onClick: onUpload }
+      : { label: 'Become creator', Icon: Handshake, tone: 'green', to: '/partner' },
+    { label: 'Write blog', Icon: PenSquare, tone: 'orange', to: '/write' },
+    { label: 'Browse tours', Icon: MapPin, tone: 'sky', to: '/itineraries' },
+    { label: 'Watch reels', Icon: Play, tone: 'violet', to: '/discover' },
+  ]
+  return (
+    <div>
+      <SectionHead title="Quick actions" />
+      <div className="grid grid-cols-2 gap-2.5">
+        {items.map(it => {
+          const t = TONES[it.tone]
+          const cls = `flex items-center gap-2.5 rounded-2xl ${t.bg} px-3 py-3 text-left text-xs font-semibold text-slate-700 ring-1 ${t.ring} transition hover:-translate-y-0.5 hover:shadow-md cursor-pointer`
+          const inner = <><span className={`grid h-7 w-7 flex-shrink-0 place-items-center rounded-full bg-white ${t.icon.split(' ')[1]}`}><it.Icon className="h-3.5 w-3.5" /></span>{it.label}</>
+          return it.to
+            ? <Link key={it.label} to={it.to} className={cls}>{inner}</Link>
+            : <button key={it.label} onClick={it.onClick} className={cls}>{inner}</button>
+        })}
+      </div>
+    </div>
+  )
+}
+
+const DOTS = ['bg-violet-500', 'bg-sky-500', 'bg-orange-500', 'bg-emerald-500']
+
+function Upcoming({ trips, onSeeAll, card }) {
+  return (
+    <div className={`${card} p-5`}>
+      <SectionHead title="Upcoming trips" action={trips.length ? 'View all' : null} onAction={onSeeAll} />
+      {trips.length === 0 ? (
+        <div className="py-3 text-center">
+          <p className="text-xs text-slate-500">Nothing booked yet.</p>
+          <Link to="/itineraries" className="mt-2 inline-block text-xs font-bold text-violet-700 hover:underline">Find your next trip →</Link>
+        </div>
+      ) : (
+        <ol className="relative space-y-3.5 before:absolute before:bottom-1 before:left-[5px] before:top-1 before:w-px before:bg-slate-200">
+          {trips.slice(0, 4).map((b, i) => {
+            const t = b.Itineraries
+            const d = new Date(b.booking_date)
+            return (
+              <li key={b.id} className="relative flex items-start gap-3 pl-0">
+                <span className={`relative z-10 mt-1 h-[11px] w-[11px] flex-shrink-0 rounded-full ring-2 ring-white ${DOTS[i % DOTS.length]}`} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-slate-400">
+                    {d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · {b.num_persons} {b.num_persons === 1 ? 'person' : 'people'}
+                  </p>
+                  {t?.slug
+                    ? <Link to={`/itinerary/${t.slug}`} className="block truncate text-sm font-semibold text-slate-800 hover:text-violet-700">{t.title}</Link>
+                    : <p className="truncate text-sm font-semibold text-slate-800">{t?.title || 'Tour'}</p>}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+function EditProfileModal({ form, setForm, saving, onSave, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !saving) onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [saving, onClose])
+
+  const field = 'w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-violet-400'
+  return (
+    <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-6"
+      onClick={e => { if (e.target === e.currentTarget && !saving) onClose() }}>
+      <div role="dialog" aria-label="Edit profile" className="w-full max-w-md rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+          <h2 className="text-base font-bold text-slate-900">Edit profile</h2>
+          <button onClick={onClose} disabled={saving} aria-label="Close" className="cursor-pointer rounded-full p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-40">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="space-y-3 p-6">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-500">Name</span>
+            <input value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))}
+              placeholder="Your name" className={`${field} font-semibold`} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-500">Location</span>
+            <input value={form.location} onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
+              placeholder="e.g. Mumbai, India" className={field} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-500">Bio</span>
+            <textarea value={form.bio} onChange={e => setForm(f => ({ ...f, bio: e.target.value }))}
+              placeholder="Short bio…" rows={3} maxLength={200} className={`${field} resize-none`} />
+            <span className="mt-1 block text-right text-[11px] text-slate-400">{form.bio.length}/200</span>
+          </label>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-slate-100 px-6 py-4">
+          <button onClick={onClose} disabled={saving}
+            className="cursor-pointer rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-40">Cancel</button>
+          <button onClick={onSave} disabled={saving}
+            className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-violet-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-violet-800 disabled:opacity-50">
+            <Check className="h-3.5 w-3.5" />{saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -729,68 +1008,6 @@ function RoleBadges({ profile, partner, adminInfo }) {
   )
 }
 const joinRoles = (list) => list.map(r => ROLE_LABEL[r]).join(' & ')
-
-function PartnerCard({ partner }) {
-  const granted = partner.roles.map(r => r.role)
-  const onHold  = partner.applications.filter(a => a.status === 'on_hold')
-  const pending = partner.applications.filter(a => a.status === 'pending')
-  const openRoles = new Set([...granted, ...onHold.map(a => a.role), ...pending.map(a => a.role)])
-  const canApplyMore = ['creator', 'curator', 'property'].some(r => !openRoles.has(r))
-
-  // 1. Something needs the user's attention
-  if (onHold.length > 0) return (
-    <Link to="/partner" className="flex items-start gap-3 bg-orange-50 border border-orange-200 rounded-2xl px-5 py-4 mb-5 hover:bg-orange-100 transition group">
-      <AlertTriangle className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
-      <div className="flex-1 min-w-0">
-        <p className="font-bold text-sm text-orange-900">Your {joinRoles(onHold.map(a => a.role))} application needs an update</p>
-        {onHold[0].admin_notes && <p className="text-xs text-orange-800 mt-0.5 line-clamp-2">{onHold[0].admin_notes}</p>}
-      </div>
-      <ArrowRight className="w-4 h-4 text-orange-700 group-hover:translate-x-1 transition flex-shrink-0 mt-0.5" />
-    </Link>
-  )
-
-  // 2. Waiting on Hoppity
-  if (pending.length > 0) return (
-    <Link to="/partner" className="flex items-center gap-3 bg-white border border-amber-200 rounded-2xl px-5 py-4 mb-5 hover:border-amber-300 transition group">
-      <Clock className="w-5 h-5 text-amber-600 flex-shrink-0" />
-      <div className="flex-1">
-        <p className="font-bold text-sm text-slate-900">Your {joinRoles(pending.map(a => a.role))} application is under review</p>
-        <p className="text-xs text-slate-500">We'll notify you as soon as it's reviewed.</p>
-      </div>
-      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:translate-x-1 transition flex-shrink-0" />
-    </Link>
-  )
-
-  // 3. Already a verified partner
-  if (granted.length > 0) return (
-    <div className="flex items-center gap-3 bg-white border border-green-200 rounded-2xl px-5 py-4 mb-5">
-      <BadgeCheck className="w-5 h-5 text-green-600 flex-shrink-0" />
-      <div className="flex-1">
-        <p className="font-bold text-sm text-slate-900">Verified {joinRoles(granted)}</p>
-        <p className="text-xs text-slate-500">Studio is opening soon — you'll publish content and listings from there.</p>
-      </div>
-      {canApplyMore && (
-        <Link to="/partner" className="text-xs font-bold text-violet-700 bg-violet-50 border border-violet-200 px-3 py-1.5 rounded-xl hover:bg-violet-100 transition flex-shrink-0">
-          Add a role
-        </Link>
-      )}
-    </div>
-  )
-
-  // 4. Not a partner yet — the main CTA
-  return (
-    <Link to="/partner" className="block rounded-2xl px-5 py-4 mb-5 bg-gradient-to-br from-violet-700 to-purple-600 text-white shadow-sm hover:shadow-md transition group">
-      <div className="flex items-center gap-3">
-        <Handshake className="w-6 h-6 flex-shrink-0" />
-        <div className="flex-1">
-          <p className="font-bold text-sm">Become a creator, curator or partner</p>
-          <p className="text-violet-100 text-xs">Share trips you love, run your own itineraries or list your property — and earn on every booking.</p>
-        </div>
-        <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition flex-shrink-0" />
-      </div>
-    </Link>
-  )
-}
 
 function BookingCard({ booking: b, onCancel }) {
   const t = b.Itineraries

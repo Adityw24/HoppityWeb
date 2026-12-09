@@ -1,8 +1,10 @@
 import { useEffect, useState, useMemo } from "react"
-import { useParams, useNavigate, Link } from "react-router-dom"
+import { useParams, useNavigate, useLocation, Link } from "react-router-dom"
 import { ArrowLeft, Shield, Users, Clock, MapPin, ChevronDown, ChevronUp, CheckCircle2, Lock, X } from "lucide-react"
 import { supabase } from "../lib/supabase"
 import Navbar from "../components/Navbar"
+import { getAnonId, captureAttributionFromUrl, linkAnonAttribution } from '../lib/attribution';
+import { normaliseMatrix, hasMatrix, quotePackage, bookableWindow, addDays } from "../lib/pricing"
 
 
 // ─── Pricing config — DISPLAY ONLY. The server recomputes and is authoritative.
@@ -18,6 +20,17 @@ function normalise(row) {
   return {
     ...row,
     image: row.images?.length ? row.images : row.cover_image_url ? [row.cover_image_url] : [],
+    matrix: normaliseMatrix(row.pricing_matrix),
+  }
+}
+
+// ─── PACKAGE PRICING: why a stay can't be priced, in plain words ─────────────
+function quoteMessage(reason) {
+  switch (reason) {
+    case "out_of_season": return "We're not open for the whole stay on these dates. Try another check-in date or fewer nights."
+    case "no_price":      return "This stay isn't offered for that many nights. Pick a different number of nights."
+    case "not_in_season": return "This stay isn't available for that many nights in the season of your dates. Try another stay, length or date."
+    default:              return "Please choose a stay type."
   }
 }
 
@@ -35,6 +48,22 @@ function fmtBatchDate(d, withYear = true) {
   return new Date(y, m - 1, day).toLocaleDateString("en-IN", {
     day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}),
   })
+}
+
+// ─── Today's date as "YYYY-MM-DD" in the user's LOCAL time zone.
+// (new Date().toISOString() is UTC, which is still "yesterday" in IST before 5:30 am.)
+function todayLocal() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+
+// ─── BATCH: label shown on the batch card / summary
+// Always the real start and end dates. The start year is shown only when the
+// batch crosses into a new year: "1 Dec – 17 Dec 2026", "18 Dec 2026 – 2 Jan 2027".
+function batchLabel(b) {
+  if (!b.end_date) return fmtBatchDate(b.start_date)
+  const sameYear = String(b.start_date).slice(0, 4) === String(b.end_date).slice(0, 4)
+  return `${fmtBatchDate(b.start_date, !sameYear)} – ${fmtBatchDate(b.end_date)}`
 }
 
 // ─── BATCH: seats remaining in a batch (null = unlimited / not tracked) ───────
@@ -84,6 +113,10 @@ export default function Checkout() {
   // ─── BATCH: which departure batch is selected (index into the open list) ────
   const [selectedBatchIdx, setSelectedBatchIdx] = useState(-1)
 
+  // ─── PACKAGE PRICING: chosen stay type + number of nights ──────────────────
+  const [stayOptionId, setStayOptionId] = useState("")
+  const [nights, setNights]             = useState(0)
+
   // ─── COUPON: state ─────────────────────────────────────────────────────────
   const [couponCode, setCouponCode]       = useState("")
   const [coupon, setCoupon]               = useState(null)   // { code, discount, coupon_id }
@@ -92,6 +125,7 @@ export default function Checkout() {
 
   // Form state
   const navigate = useNavigate()
+  const location = useLocation()
   const [form, setForm] = useState({
     name: "", email: "", phone: "",
     travelDate: "", specialReq: "",
@@ -100,17 +134,26 @@ export default function Checkout() {
 
   useEffect(() => {
     window.scrollTo(0, 0)
+
+    // ─── ATTRIBUTION: a shared /checkout/...?ref_reel=<id> link counts as a reel click.
+    // The server saves it in attribution_events; after that the URL no longer matters,
+    // so going back to the itinerary page and returning can't lose the creator.
+    captureAttributionFromUrl(location.search)
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) {
-        navigate('/auth', { state: { returnTo: `/checkout/${slug}` } })
+        // keep ?ref_reel=… on the return trip from login
+        navigate('/auth', { state: { returnTo: `/checkout/${slug}${location.search}` } })
         return
       }
+      // ─── ATTRIBUTION: attach any clicks made while logged out to this account
+      linkAnonAttribution()
     })
     if (!slug) { setLoading(false); return }
 
     supabase
       .from("Itineraries")
-      .select("id,slug,title,location,state,duration,duration_display,price,price_per_person,tag,blurb,max_group_size,images,cover_image_url,rating,review_count,inclusions,batches, gst_included")
+      .select("id,slug,title,location,state,duration,duration_display,price,price_per_person,tag,blurb,max_group_size,images,cover_image_url,rating,review_count,inclusions,batches,gst_included,pricing_matrix")
       .eq("slug", slug)
       .eq("is_active", true)
       .single()
@@ -126,15 +169,47 @@ export default function Checkout() {
   // old free-date input so non-batch / custom trips still work.
   const tripHasBatches = (trip?.batches?.length || 0) > 0
 
-  // ─── BATCH: bookable batches — open + not in the past — sorted by date ──────
+  // ─── BATCH: bookable batches — open + not yet ENDED — sorted by date ────────
+  // A batch that has already started but runs until a future end_date (e.g. a
+  // 1–17 Dec season window viewed on 8 Dec) is still bookable from today.
   const openBatches = useMemo(() => {
-    const today = new Date().toISOString().split("T")[0]
+    const today = todayLocal()
     return (trip?.batches || [])
-      .filter(b => (b.status || "open") === "open" && b.start_date && b.start_date >= today)
+      .filter(b => (b.status || "open") === "open" && b.start_date && (b.end_date || b.start_date) >= today)
       .sort((a, b) => a.start_date.localeCompare(b.start_date))
   }, [trip])
 
   const selectedBatch = openBatches[selectedBatchIdx] || null
+
+  // ─── PACKAGE PRICING ───────────────────────────────────────────────────────
+  // Trips with a pricing grid are priced by stay type × nights × season instead
+  // of price_per_person. Display only: create-razorpay-order runs the same
+  // quotePackage() and decides the real amount.
+  const usesMatrix = hasMatrix(trip?.matrix)
+  const window_    = usesMatrix ? bookableWindow(trip.matrix) : null
+
+  // Sensible starting choice once the trip loads: first stay type, 2 nights if
+  // offered (the usual pick), otherwise the shortest package.
+  useEffect(() => {
+    if (!usesMatrix) return
+    const m = trip.matrix
+    setStayOptionId(id => (m.options.some(o => o.id === id) ? id : m.options[0].id))
+    setNights(n => (m.nights.includes(n) ? n : m.nights.includes(2) ? 2 : m.nights[0]))
+  }, [trip, usesMatrix])
+
+  // ─── BATCH + PACKAGE PRICING: a batch is a booking WINDOW for stay trips.
+  // After picking it, the guest chooses their own check-in date inside it; the
+  // whole stay (check-in + nights) must fit before the batch's last night.
+  const pickInBatch = Boolean(usesMatrix && selectedBatch?.end_date && selectedBatch.end_date > selectedBatch.start_date)
+  const batchMin    = selectedBatch ? (selectedBatch.start_date < todayLocal() ? todayLocal() : selectedBatch.start_date) : null
+  const batchMax    = pickInBatch ? addDays(selectedBatch.end_date, -((nights || 1) - 1)) : null
+
+  const quote = useMemo(() => {
+    if (!usesMatrix || !stayOptionId || !nights) return null
+    return quotePackage(trip.matrix, {
+      optionId: stayOptionId, nights, travelers, checkIn: form.travelDate || null,
+    })
+  }, [usesMatrix, trip, stayOptionId, nights, travelers, form.travelDate])
 
   // ─── BATCH: pick a batch. Sets travelDate (so the rest of the flow — pricing,
   // order body, success screen — keeps working unchanged) and clamps the
@@ -143,7 +218,9 @@ export default function Checkout() {
     const left = seatsLeft(b)
     if (left != null && left <= 0) return
     setSelectedBatchIdx(idx)
-    setForm(f => ({ ...f, travelDate: b.start_date }))
+    // Ongoing batch → travel date can't be in the past, so start from today.
+    const today = todayLocal()
+    setForm(f => ({ ...f, travelDate: b.start_date < today ? today : b.start_date }))
     setErrors(e => ({ ...e, travelDate: null }))
     if (left != null && travelers > left) setTravelers(Math.max(1, left))
   }
@@ -156,17 +233,21 @@ export default function Checkout() {
       setCouponError("Traveller count changed — re-apply your coupon.")
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [travelers])
+  }, [travelers, stayOptionId, nights, usesMatrix ? form.travelDate : null])
 
   // ─── Pricing calculations (display only — server recomputes) ───────────────
   const pricing = useMemo(() => {
     if (!trip) return null
-    const basePerPerson = Number(trip.price_per_person) || 0
-    const baseTotal     = basePerPerson * travelers
+    // PACKAGE PRICING: unit price is per person, or per room for 'unit' stays.
+    const q             = usesMatrix && quote?.ok ? quote : null
+    const basePerPerson = usesMatrix ? (q?.unitPrice || 0) : (Number(trip.price_per_person) || 0)
+    const baseTotal     = usesMatrix ? (q?.total || 0) : basePerPerson * travelers
     const gstIncluded   = Boolean(trip.gst_included)
     const platformFee   = Math.round((baseTotal * PLATFORM_FEE_PERCENT) / 100)
     const gst           = gstIncluded ? 0 : Math.round((baseTotal * GST_PERCENT) / 100)
-    const hasPricing    = basePerPerson > 0
+    const hasPricing    = usesMatrix || basePerPerson > 0
+    // No check-in date yet → shown as a "from" price without season surcharge.
+    const isEstimate    = usesMatrix && (!q || q.estimate)
     const taxesAndFees  = gst
 
     // ─── COUPON: flat ₹ off, applied to the payable total, clamped so it can
@@ -183,8 +264,9 @@ export default function Checkout() {
       couponDiscount,
       grandTotal,
       hasPricing, gstIncluded,
+      quote: q, isEstimate,
     }
-  }, [trip, travelers, coupon])
+  }, [trip, travelers, coupon, usesMatrix, quote])
 
 
   // ─── COUPON: validate against the server RPC (single source of truth) ──────
@@ -241,6 +323,17 @@ export default function Checkout() {
     else if (form.phone.length < 10) e.phone  = "Enter a valid 10-digit number"
     // BATCH: batch trips require a chosen batch; others require a free date.
     if (!form.travelDate)         e.travelDate = tripHasBatches ? "Please select a departure batch" : "Please select a travel date"
+    // PACKAGE PRICING: the stay must be priceable for the chosen dates.
+    if (usesMatrix) {
+      if (!stayOptionId)          e.stay = "Please choose a stay type"
+      else if (form.travelDate && quote && !quote.ok) e.travelDate = quoteMessage(quote.reason)
+    }
+    // BATCH window: check-in must be inside the batch and the stay must end in it.
+    if (pickInBatch && form.travelDate) {
+      if (form.travelDate < batchMin) e.travelDate = `Pick a check-in date from ${fmtBatchDate(batchMin)}`
+      else if (batchMax < batchMin) e.travelDate = `This batch is too short for ${nights} nights — pick fewer nights or another batch`
+      else if (form.travelDate > batchMax) e.travelDate = `For ${nights} night${nights > 1 ? "s" : ""}, check in by ${fmtBatchDate(batchMax)} so your stay ends within this batch`
+    }
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -288,10 +381,13 @@ export default function Checkout() {
           special_request: form.specialReq || null,
           pay_mode:        "full",
           coupon_code:     coupon?.code || null,   // ─── COUPON: server validates + applies + stores it
+          stay_option_id:  usesMatrix ? stayOptionId : null,   // ─── PACKAGE PRICING: server re-runs quotePackage()
+          nights:          usesMatrix ? nights : null,
           lead_name:       form.name,
           lead_phone:      form.phone,
           lead_email:      form.email,
           travellers:      [{ name: form.name, email: form.email, phone: form.phone }],
+          anon_id:         getAnonId(),   // ─── ATTRIBUTION: lets the server match this booking to reel clicks made on this browser
         }),
       })
 
@@ -341,6 +437,7 @@ export default function Checkout() {
         traveler_email: form.email,
         traveler_phone: form.phone,
         coupon_code:    coupon?.code || "",   // ─── COUPON: for reference/audit only
+        stay:           pricing?.quote ? `${pricing.quote.option.name} · ${nights}N` : "",   // ─── PACKAGE PRICING: audit
       },
 
       theme: { color: "#7c3aed" },
@@ -461,12 +558,15 @@ export default function Checkout() {
             <div className="space-y-2 text-sm">
               <div className="flex justify-between"><span className="text-slate-500">Trip</span><span className="font-semibold text-slate-800">{trip.title}</span></div>
               <div className="flex justify-between"><span className="text-slate-500">Travellers</span><span className="font-semibold text-slate-800">{travelers}</span></div>
+              {pricing?.quote && (
+                <div className="flex justify-between"><span className="text-slate-500">Stay</span><span className="font-semibold text-slate-800">{pricing.quote.option.name} · {pricing.quote.nights}N</span></div>
+              )}
               <div className="flex justify-between">
-                <span className="text-slate-500">{selectedBatch ? "Departure" : "Travel Date"}</span>
+                <span className="text-slate-500">{usesMatrix ? "Check-in" : selectedBatch ? "Departure" : "Travel Date"}</span>
                 <span className="font-semibold text-slate-800">
-                  {selectedBatch && selectedBatch.end_date
-                    ? `${fmtBatchDate(selectedBatch.start_date, false)} – ${fmtBatchDate(selectedBatch.end_date)}`
-                    : fmtBatchDate(form.travelDate)}
+                  {usesMatrix
+                    ? `${fmtBatchDate(form.travelDate)}${pricing?.quote?.checkOut ? ` – ${fmtBatchDate(pricing.quote.checkOut)}` : ""}`
+                    : selectedBatch ? batchLabel(selectedBatch) : fmtBatchDate(form.travelDate)}
                 </span>
               </div>
               {coupon && (
@@ -520,7 +620,7 @@ export default function Checkout() {
       <div className="max-w-6xl mx-auto px-5 pt-28 pb-16">
 
         {/* Back */}
-        <Link to={`/itinerary/${slug}`}
+        <Link to={`/itinerary/${slug}${location.search}`}
           className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-violet-700 font-semibold mb-8 transition fade-up">
           <ArrowLeft className="w-4 h-4" /> Back to itinerary
         </Link>
@@ -584,6 +684,68 @@ export default function Checkout() {
               </div>
             </div>
 
+            {/* ── PACKAGE PRICING: stay type + nights ── */}
+            {usesMatrix && (
+              <div className="bg-white rounded-2xl border border-violet-100 p-6 shadow-sm">
+                <h2 className="text-base font-black text-slate-900 mb-1">Choose Your Stay</h2>
+                <p className="text-xs text-slate-400 mb-4">
+                  Prices are for the whole package and depend on the season of your check-in date.
+                </p>
+
+                <label className="input-label">Number of nights</label>
+                <div className="flex flex-wrap gap-2 mb-5">
+                  {trip.matrix.nights.map(n => (
+                    <button key={n} type="button" onClick={() => setNights(n)}
+                      className={`px-4 py-2 rounded-xl border text-sm font-bold transition cursor-pointer ${
+                        n === nights
+                          ? "border-violet-500 bg-violet-50 text-violet-700 ring-2 ring-violet-100"
+                          : "border-violet-100 bg-white text-slate-600 hover:border-violet-300"}`}>
+                      {n} Night{n > 1 ? "s" : ""}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="input-label">Stay type</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {trip.matrix.options.map(o => {
+                    // Season-aware: with a date → that season's price; without → lowest ("from").
+                    const oq     = quotePackage(trip.matrix, { optionId: o.id, nights, travelers: 1, checkIn: form.travelDate || null })
+                    const price  = oq.ok ? oq.unitPrice : null
+                    const active = o.id === stayOptionId
+                    const off    = price == null
+                    return (
+                      <button key={o.id} type="button" disabled={off}
+                        onClick={() => { setStayOptionId(o.id); setErrors(e => ({ ...e, stay: null })) }}
+                        className={`text-left rounded-xl border p-3 transition ${
+                          active ? "border-violet-500 bg-violet-50 ring-2 ring-violet-100"
+                          : off  ? "border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed"
+                          :        "border-violet-100 bg-white hover:border-violet-300 cursor-pointer"}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">{o.name}</span>
+                          {active && <CheckCircle2 className="w-4 h-4 text-violet-600 flex-shrink-0" />}
+                        </div>
+                        <p className="text-xs mt-1 text-slate-500">
+                          {off
+                            ? (oq.reason === "out_of_season" ? "Not open on these dates" : `Not offered for ${nights} night${nights > 1 ? "s" : ""}${oq.season ? ` in ${oq.season.name}` : ""}`)
+                            : <>
+                                {oq.estimate && "from "}
+                                <span className="font-semibold text-violet-700">{formatINR(price)}</span>
+                                {o.per === "unit" ? ` per room · sleeps ${o.capacity}` : " per person"}
+                              </>}
+                        </p>
+                      </button>
+                    )
+                  })}
+                </div>
+                {errors.stay && <p className="text-xs text-red-500 mt-1">{errors.stay}</p>}
+                {pricing?.quote?.option.per === "unit" && (
+                  <p className="text-xs text-slate-500 mt-3">
+                    {travelers} traveller{travelers > 1 ? "s" : ""} → {pricing.quote.units} room{pricing.quote.units > 1 ? "s" : ""} needed
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* ── Traveller Details ── */}
             <div className="bg-white rounded-2xl border border-violet-100 p-6 shadow-sm">
               <h2 className="text-base font-black text-slate-900 mb-5">Traveller Details</h2>
@@ -636,9 +798,7 @@ export default function Checkout() {
                           const left   = seatsLeft(b)
                           const full   = left != null && left <= 0
                           const active = i === selectedBatchIdx
-                          const dateLabel = b.end_date
-                            ? `${fmtBatchDate(b.start_date, false)} – ${fmtBatchDate(b.end_date)}`
-                            : fmtBatchDate(b.start_date)
+                          const dateLabel = batchLabel(b)
                           return (
                             <button key={i} type="button" disabled={full} onClick={() => chooseBatch(i, b)}
                               className={`text-left rounded-xl border p-3 transition ${
@@ -660,14 +820,52 @@ export default function Checkout() {
                         })}
                       </div>
                     )}
+
+                    {/* BATCH + PACKAGE PRICING: choose your own check-in date inside the batch */}
+                    {pickInBatch && (
+                      <div className="mt-4 rounded-xl border border-violet-100 bg-[#faf7ff] p-3.5">
+                        <label className="input-label">Your check-in date *</label>
+                        <input type="date" className={`input-field ${errors.travelDate ? "error" : ""}`}
+                          min={batchMin}
+                          max={batchMax >= batchMin ? batchMax : batchMin}
+                          value={form.travelDate}
+                          onChange={e => { setForm({ ...form, travelDate: e.target.value }); setErrors(er => ({ ...er, travelDate: null })) }} />
+                        <p className="text-[11px] text-slate-400 mt-1.5">
+                          Any date from {fmtBatchDate(batchMin)} to {fmtBatchDate(batchMax >= batchMin ? batchMax : batchMin)} for a {nights}-night stay.
+                        </p>
+                        {form.travelDate && quote && (
+                          quote.ok ? (
+                            <p className="text-xs text-slate-600 mt-1">
+                              Check-out {fmtBatchDate(quote.checkOut)}
+                              {quote.season && <> · <span className="font-semibold text-violet-700">{quote.season.name} rate</span></>}
+                            </p>
+                          ) : !errors.travelDate && (
+                            <p className="text-xs text-amber-700 mt-1">{quoteMessage(quote.reason)}</p>
+                          )
+                        )}
+                      </div>
+                    )}
                     {errors.travelDate && <p className="text-xs text-red-500 mt-1">{errors.travelDate}</p>}
                   </div>
                 ) : (
                   <div>
-                    <label className="input-label">Preferred Travel Date *</label>
+                    <label className="input-label">{usesMatrix ? "Check-in Date *" : "Preferred Travel Date *"}</label>
                     <input type="date" className={`input-field ${errors.travelDate ? "error" : ""}`}
-                      min={new Date().toISOString().split("T")[0]}
-                      value={form.travelDate} onChange={e => setForm({ ...form, travelDate: e.target.value })} />
+                      min={window_ && window_.first > todayLocal() ? window_.first : todayLocal()}
+                      max={window_?.last || undefined}
+                      value={form.travelDate}
+                      onChange={e => { setForm({ ...form, travelDate: e.target.value }); setErrors(er => ({ ...er, travelDate: null })) }} />
+                    {/* PACKAGE PRICING: live feedback for the chosen dates */}
+                    {usesMatrix && form.travelDate && quote && (
+                      quote.ok ? (
+                        <p className="text-xs text-slate-500 mt-1.5">
+                          Check-out {fmtBatchDate(quote.checkOut)}
+                          {quote.season && <> · <span className="font-semibold text-violet-700">{quote.season.name}</span></>}
+                        </p>
+                      ) : !errors.travelDate && (
+                        <p className="text-xs text-amber-700 mt-1.5">{quoteMessage(quote.reason)}</p>
+                      )
+                    )}
                     {errors.travelDate && <p className="text-xs text-red-500 mt-1">{errors.travelDate}</p>}
                   </div>
                 )}
@@ -722,13 +920,19 @@ export default function Checkout() {
                   <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{trip.location}</span>
                   {trip.rating > 0 && <span className="ml-auto text-amber-600 font-semibold">★ {Number(trip.rating).toFixed(1)}</span>}
                 </div>
+                {/* PACKAGE PRICING: chosen stay in the summary card */}
+                {pricing?.quote && (
+                  <div className="mt-3 pt-3 border-t border-violet-100 flex items-center gap-1.5 text-xs text-violet-700 font-semibold">
+                    <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                    {pricing.quote.option.name} · {pricing.quote.nights}N
+                    {pricing.quote.checkOut && form.travelDate && <> · {fmtBatchDate(form.travelDate, false)} – {fmtBatchDate(pricing.quote.checkOut)}</>}
+                  </div>
+                )}
                 {/* BATCH: show the chosen departure in the summary card */}
                 {selectedBatch && (
                   <div className="mt-3 pt-3 border-t border-violet-100 flex items-center gap-1.5 text-xs text-violet-700 font-semibold">
                     <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-                    Departure: {selectedBatch.end_date
-                      ? `${fmtBatchDate(selectedBatch.start_date, false)} – ${fmtBatchDate(selectedBatch.end_date)}`
-                      : fmtBatchDate(selectedBatch.start_date)}
+                    {usesMatrix ? "Batch" : "Departure"}: {batchLabel(selectedBatch)}
                   </div>
                 )}
               </div>
@@ -740,10 +944,39 @@ export default function Checkout() {
                 <h3 className="text-sm font-black text-slate-900 mb-4">Price Breakdown</h3>
 
                 <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">{formatINR(pricing.basePerPerson)} × {travelers} traveller{travelers > 1 ? "s" : ""}</span>
-                    <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
-                  </div>
+                  {usesMatrix ? (
+                    pricing.quote ? (
+                      <>
+                        <div className="text-xs font-semibold text-slate-700">
+                          {pricing.quote.option.name} · {pricing.quote.nights} night{pricing.quote.nights > 1 ? "s" : ""}
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">
+                            {formatINR(pricing.quote.unitPrice)} × {pricing.quote.units}{" "}
+                            {pricing.quote.option.per === "unit"
+                              ? `room${pricing.quote.units > 1 ? "s" : ""}`
+                              : `traveller${pricing.quote.units > 1 ? "s" : ""}`}
+                          </span>
+                          <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
+                        </div>
+                        {pricing.quote.season && (
+                          <p className="text-[11px] text-violet-600 -mt-1">{pricing.quote.season.name} rate</p>
+                        )}
+                        {pricing.isEstimate && (
+                          <p className="text-[11px] text-slate-400 -mt-1">Lowest rate shown. Pick your check-in date to see your season's price.</p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-400">
+                        {quote && !quote.ok ? quoteMessage(quote.reason) : "Choose a stay to see the price."}
+                      </p>
+                    )
+                  ) : (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">{formatINR(pricing.basePerPerson)} × {travelers} traveller{travelers > 1 ? "s" : ""}</span>
+                      <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
+                    </div>
+                  )}
 
                   {pricing.gstIncluded ? (
                     <div className="flex items-center justify-between text-xs py-1">
@@ -825,10 +1058,10 @@ export default function Checkout() {
                 </div>
 
                 {/* Pay now box */}
-                {pricing.hasPricing && (
+                {pricing.hasPricing && (!usesMatrix || pricing.quote) && (
                   <div className="mt-4 rounded-2xl bg-gradient-to-br from-violet-50 to-purple-50 border border-violet-200 p-4">
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-bold text-violet-700">Pay Now</span>
+                      <span className="text-xs font-bold text-violet-700">{pricing.isEstimate ? "From" : "Pay Now"}</span>
                       {coupon && <span className="text-xs font-bold text-green-700">Coupon applied 🎉</span>}
                     </div>
                     <div className="flex items-end justify-between">
@@ -851,7 +1084,9 @@ export default function Checkout() {
                           <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                           Opening Payment...
                         </span>
-                      : `Pay ${formatINR(pricing.grandTotal)} →`
+                      : usesMatrix && !pricing.quote
+                        ? "Continue →"
+                        : `Pay ${formatINR(pricing.grandTotal)} →`
                     }
                   </button>
                 ) : (

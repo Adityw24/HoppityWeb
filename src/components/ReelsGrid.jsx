@@ -1,20 +1,24 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Heart, MessageCircle, Play, X } from 'lucide-react'
+import { Heart, MessageCircle, Play, X, ImageIcon } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { setReelLiked, deleteReel, fmtCount } from '../lib/reels'
 import { useReelLive, mergeCounts } from '../hooks/useReelLive'
 import ReelCard from './ReelCard'
 import ReelComments from './ReelComments'
+import ReelThumb from './ReelThumb'
+import { ReelCoverEditor } from './ReelCoverPicker'
 
 // Instagram-style 3-column grid of a creator's reels. Tapping a tile opens a
 // full-screen viewer with the same card (likes + realtime comments) as Discover.
 // `reels` must already be hydrated (creator + liked). Tile counts update live.
+// With isOwner, each tile gets an "Edit cover" button — the only place covers can be changed.
 export default function ReelsGrid({ reels, setReels, user, isOwner, emptyAction }) {
   const navigate = useNavigate()
   const [openId, setOpenId]     = useState(null)
   const [commentsFor, setCommentsFor] = useState(null)
   const [muted, setMuted]       = useState(true)
+  const [coverFor, setCoverFor] = useState(null)   // reel whose cover is being edited
 
   useReelLive(row => setReels(list => mergeCounts(list, row)))
 
@@ -61,17 +65,23 @@ export default function ReelsGrid({ reels, setReels, user, isOwner, emptyAction 
     <>
       <div className="grid grid-cols-3 gap-1 overflow-hidden rounded-2xl sm:gap-1.5">
         {reels.map(r => (
-          <button key={r.id} type="button" onClick={() => setOpenId(r.id)}
-            className="group relative aspect-[3/4] overflow-hidden bg-slate-900 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">
-            {r.thumbnail_url
-              ? <img src={r.thumbnail_url} alt="" loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
-              : <video src={`${r.video_url}#t=0.5`} preload="metadata" muted playsInline className="h-full w-full object-cover" />}
-            <Play className="absolute right-2 top-2 h-4 w-4 fill-white text-white drop-shadow" />
-            <div className="absolute inset-0 flex items-center justify-center gap-4 bg-black/45 text-sm font-bold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
-              <span className="flex items-center gap-1"><Heart className="h-4 w-4 fill-white" />{fmtCount(r.likes_count)}</span>
-              <span className="flex items-center gap-1"><MessageCircle className="h-4 w-4 fill-white" />{fmtCount(r.comments_count)}</span>
-            </div>
-          </button>
+          <div key={r.id} className="group relative aspect-[3/4] overflow-hidden bg-slate-900">
+            <button type="button" onClick={() => setOpenId(r.id)} aria-label="Open reel"
+              className="absolute inset-0 h-full w-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400">
+              <ReelThumb reel={r} className="transition duration-300 group-hover:scale-105" />
+              <Play className="absolute right-2 top-2 h-4 w-4 fill-white text-white drop-shadow" />
+              <div className="absolute inset-0 flex items-center justify-center gap-4 bg-black/45 text-sm font-bold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                <span className="flex items-center gap-1"><Heart className="h-4 w-4 fill-white" />{fmtCount(r.likes_count)}</span>
+                <span className="flex items-center gap-1"><MessageCircle className="h-4 w-4 fill-white" />{fmtCount(r.comments_count)}</span>
+              </div>
+            </button>
+            {isOwner && (
+              <button type="button" onClick={() => setCoverFor(r)} aria-label="Edit cover"
+                className="absolute left-1.5 top-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-1 text-[10px] font-bold text-white backdrop-blur transition hover:bg-black/75 cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100">
+                <ImageIcon className="h-3 w-3" /> Edit cover
+              </button>
+            )}
+          </div>
         ))}
       </div>
 
@@ -91,6 +101,11 @@ export default function ReelsGrid({ reels, setReels, user, isOwner, emptyAction 
               onClose={() => setCommentsFor(null)} onNeedAuth={() => navigate('/auth')} />
           )}
         </div>
+      )}
+
+      {isOwner && coverFor && (
+        <ReelCoverEditor reel={coverFor} user={user} onClose={() => setCoverFor(null)}
+          onSaved={(patch) => setReels(l => l.map(r => r.id === coverFor.id ? { ...r, ...patch } : r))} />
       )}
     </>
   )
