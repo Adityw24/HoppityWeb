@@ -447,7 +447,7 @@ export default function Download() {
           </div>
           <div className="flex flex-col items-start gap-3 text-sm text-slate-500 sm:items-end">
             <a href="mailto:sales@hoppity.in" className="transition hover:text-violet-700">sales@hoppity.in</a>
-            <a href="https://wa.me/919752377323" target="_blank" rel="noopener noreferrer"
+            <a href="https://wa.me/919039016952" target="_blank" rel="noopener noreferrer"
               className="rounded-full bg-green-50 px-4 py-2.5 text-sm font-semibold text-green-700 ring-1 ring-green-200 transition hover:bg-green-100">
               💬 WhatsApp us
             </a>

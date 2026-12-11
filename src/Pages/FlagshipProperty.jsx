@@ -396,9 +396,9 @@ export default function FlagshipPropertyPage() {
 
   const handleWhatsApp = () => {
     const msg = encodeURIComponent(`Hi! I'm interested in booking ${property.title} in ${property.location}.\n\nGuests: ${guests}\nNights: ${nights}\nTotal estimate: ₹${totalPrice.toLocaleString('en-IN')}\n\nPlease share availability and confirm the booking.`)
-    window.open(`https://wa.me/+919752377323?text=${msg}`, '_blank')
+    window.open(`https://wa.me/+919039016952?text=${msg}`, '_blank')
   }
-  const handleCall = () => window.open('tel:+919752377323', '_self')
+  const handleCall = () => window.open('tel:+919039016952', '_self')
 
   return (
     <>

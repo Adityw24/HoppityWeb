@@ -285,7 +285,7 @@ export default function BookingPage() {
  {/* // On Request tours → WhatsApp
   if (pricePerPerson === 0) {
     const msg = encodeURIComponent(`Hi Hoppity! I want to enquire about: ${tour.title}`)
-    window.location.href = `https://wa.me/919752377323?text=${msg}`
+    window.location.href = `https://wa.me/919039016952?text=${msg}`
     return null
   } */}
 
@@ -502,7 +502,7 @@ export default function BookingPage() {
           )}
 
           <a
-            href={`https://wa.me/919752377323?text=${whatsappMessage()}`}
+            href={`https://wa.me/919039016952?text=${whatsappMessage()}`}
             target="_blank" rel="noopener noreferrer"
             onClick={() => logLead('enquiry', { lead_id: `enq_${(crypto?.randomUUID?.() || Date.now())}` })}
             className="flex items-center justify-center gap-2 w-full mt-3 rounded-2xl border border-green-200 bg-green-50 text-green-700 py-3.5 font-semibold hover:bg-green-100 transition text-sm">

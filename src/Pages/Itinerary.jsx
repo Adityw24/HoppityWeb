@@ -496,7 +496,7 @@ export default function TripDetails() {
                   className="shimmer-button w-full sm:w-auto px-6 py-3 text-sm sm:px-8 sm:py-4 sm:text-base rounded-full font-semibold hover:shadow-xl transition-all cursor-pointer">
                   Book This Trip
                 </button>
-                <a href="tel:+919752377323"
+                <a href="tel:+919039016952"
                   className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 text-xs sm:px-7 sm:py-4 sm:text-sm rounded-full border border-green-300 bg-green-50 text-green-800 font-semibold hover:bg-green-100 transition cursor-pointer">
                   <PhoneCall className="w-4 h-4 sm:w-5 sm:h-5 text-green-500 flex-shrink-0" />
                   Talk with our Expert Before Booking
@@ -559,7 +559,7 @@ export default function TripDetails() {
               <p className="text-slate-500 text-xs sm:text-sm mb-5">
                 We're putting the finishing touches on this itinerary. WhatsApp us for a full breakdown.
               </p>
-              <a href={`https://wa.me/919752377323?text=Hi%20Hoppity%2C%20I%27d%20like%20the%20full%20itinerary%20for%20${encodeURIComponent(trip.title)}`} target="_blank" rel="noopener noreferrer"
+              <a href={`https://wa.me/919039016952?text=Hi%20Hoppity%2C%20I%27d%20like%20the%20full%20itinerary%20for%20${encodeURIComponent(trip.title)}`} target="_blank" rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 bg-violet-700 text-white px-5 py-2.5 text-xs sm:px-6 sm:py-3 sm:text-sm rounded-2xl font-semibold hover:bg-violet-800 transition">
                 💬 Get the full itinerary
               </a>
@@ -872,7 +872,7 @@ export default function TripDetails() {
               className="shimmer-button w-full sm:w-auto px-6 py-3 text-sm sm:px-10 sm:py-4 sm:text-base rounded-full font-semibold shadow-xl cursor-pointer">
               Book Your Adventure
             </button>
-            <a href={`https://wa.me/919752377323?text=Hi%20Hoppity%2C%20I%27d%20like%20a%20quote%20for%20${encodeURIComponent(trip.title)}`} target="_blank" rel="noopener noreferrer"
+            <a href={`https://wa.me/919039016952?text=Hi%20Hoppity%2C%20I%27d%20like%20a%20quote%20for%20${encodeURIComponent(trip.title)}`} target="_blank" rel="noopener noreferrer"
               className="w-full sm:w-auto px-6 py-3 text-sm sm:px-10 sm:py-4 sm:text-base rounded-full font-medium glass-card flex items-center justify-center gap-3 cursor-pointer border border-green-300 text-green-800 hover:bg-green-50 transition-all">
               💬 WhatsApp Us
             </a>

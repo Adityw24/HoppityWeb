@@ -591,7 +591,7 @@ export default function FlagshipStaysPage() {
                   Our team will personally curate every detail of your stay.
                 </p>
               </div>
-              <a href="https://wa.me/919752377323" target="_blank" rel="noopener noreferrer" className="fp-wa-btn">
+              <a href="https://wa.me/919039016952" target="_blank" rel="noopener noreferrer" className="fp-wa-btn">
                 💬 WhatsApp us <ArrowRight style={{ width: 15, height: 15 }} />
               </a>
             </div>

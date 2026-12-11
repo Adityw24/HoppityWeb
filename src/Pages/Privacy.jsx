@@ -76,7 +76,7 @@ const Privacy = () => {
               <ul className="text-sm text-slate-600 mt-2 space-y-1 list-disc list-inside">
                 <li>Go to your <a href="/profile" className="text-violet-600 hover:underline font-medium">Profile → Settings → Delete Account</a></li>
                 <li>Email us at <a href="mailto:sales@hoppity.in" className="text-violet-600 hover:underline">sales@hoppity.in</a> with subject "Delete My Account"</li>
-                <li>WhatsApp us at <a href="https://wa.me/919752377323" className="text-violet-600 hover:underline">+91 97523 77323</a></li>
+                <li>WhatsApp us at <a href="https://wa.me/919039016952" className="text-violet-600 hover:underline">+91 90390 16952</a></li>
               </ul>
               <p className="text-xs text-slate-400 mt-3">We will process deletion requests within 30 days. Some data may be retained for legal compliance.</p>
             </div>

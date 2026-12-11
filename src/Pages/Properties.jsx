@@ -343,7 +343,7 @@ export default function SignatureStays() {
               </p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
                 <Link to="/contact"><button className="pbtn">Plan with us <ArrowRight size={13} /></button></Link>
-                <a href="https://wa.me/919752377323" target="_blank" rel="noopener noreferrer">
+                <a href="https://wa.me/919039016952" target="_blank" rel="noopener noreferrer">
                   <button className="gbtn">WhatsApp us</button>
                 </a>
               </div>

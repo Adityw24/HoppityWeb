@@ -198,9 +198,9 @@ export default function BudgetPropertyPage() {
       `Total: ${fmt(grandTotal)}\n\n` +
       `Please confirm availability and next steps.`
     )
-    window.open(`https://wa.me/+919752377323?text=${msg}`, '_blank')
+    window.open(`https://wa.me/+919039016952?text=${msg}`, '_blank')
   }
-  const handleCall = () => window.open('tel:+919752377323', '_self')
+  const handleCall = () => window.open('tel:+919039016952', '_self')
 
   return (
     <div className="min-h-screen bg-[#f7f1ff]">

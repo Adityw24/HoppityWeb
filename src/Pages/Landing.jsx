@@ -53,8 +53,9 @@ const MAX_FEATURED = 5
 const FEATURED_SLUGS = [
   'rann-of-kutch-rann-utsav-at-the-tent-city-dhordo',
   'lagoons-coral-calm-lakshadweep',
-  // 'your-fourth-best-trip-slug',
-  // 'your-fifth-best-trip-slug',
+  'kashmir-in-bloom-srinagar-gulmarg-pahalgam',
+  'the-grand-kerala-circuit-with-kanyakumari',
+  'jawai-trails-leopards-forts-lakes'
 ]
 const SLIDE_MS = 6000
 const SLIDE_TRANSITION_MS = 620
@@ -925,7 +926,7 @@ export default function LandingPage() {
             <p className="text-sm font-bold text-slate-950">Talk to us</p>
             <div className="mt-3 flex flex-col items-start gap-3 text-sm text-slate-500">
               <a href="mailto:sales@hoppity.in" className="transition hover:text-violet-700">sales@hoppity.in</a>
-              <a href="https://wa.me/919752377323" target="_blank" rel="noopener noreferrer"
+              <a href="https://wa.me/919039016952" target="_blank" rel="noopener noreferrer"
                 className="rounded-full bg-green-50 px-4 py-2.5 text-sm font-semibold text-green-700 ring-1 ring-green-200 transition hover:bg-green-100">
                 💬 WhatsApp us
               </a>

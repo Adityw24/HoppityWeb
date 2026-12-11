@@ -158,7 +158,7 @@ export default function ContactPage() {
                   You can also WhatsApp us for a faster response.
                 </p>
                 <div className="mt-6 flex flex-col sm:flex-row gap-3">
-                  <a href="https://wa.me/919752377323"
+                  <a href="https://wa.me/919039016952"
                     target="_blank" rel="noopener noreferrer"
                     className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold px-6 py-3 rounded-2xl transition shadow-md text-sm">
                     <FaWhatsapp className="text-lg" /> Continue on WhatsApp
@@ -281,7 +281,7 @@ export default function ContactPage() {
               <p className="text-sm text-slate-600 leading-relaxed mb-4">
                 Want a quicker answer? Message us directly. We reply to most WhatsApp messages within the hour.
               </p>
-              <a href="https://wa.me/919752377323?text=Hi%20Hoppity!%20I%27d%20like%20to%20plan%20a%20trip."
+              <a href="https://wa.me/919039016952?text=Hi%20Hoppity!%20I%27d%20like%20to%20plan%20a%20trip."
                 target="_blank" rel="noopener noreferrer"
                 className="flex items-center justify-center gap-2 bg-green-600 text-white font-bold py-3 rounded-2xl hover:bg-green-700 transition shadow-sm text-sm">
                 <FaWhatsapp className="text-lg" /> Open WhatsApp

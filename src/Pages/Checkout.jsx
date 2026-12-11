@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react"
 import { useParams, useNavigate, useLocation, Link } from "react-router-dom"
-import { ArrowLeft, Shield, Users, Clock, MapPin, ChevronDown, ChevronUp, CheckCircle2, Lock, X } from "lucide-react"
+import { ArrowLeft, Shield, Users, Clock, MapPin, ChevronDown, ChevronUp, ChevronRight, CheckCircle2, Check, Lock, X, Pencil, CalendarDays, User, Star, BedDouble } from "lucide-react"
 import { supabase } from "../lib/supabase"
 import Navbar from "../components/Navbar"
 import { getAnonId, captureAttributionFromUrl, linkAnonAttribution } from '../lib/attribution';
@@ -55,6 +55,24 @@ function fmtBatchDate(d, withYear = true) {
 function todayLocal() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+
+// Calculate itinerary length in nights. "4D/3N" means 3 nights; "6 days"
+// conventionally means 5 nights (the final day does not require an overnight).
+function itineraryNightCount(trip) {
+  const text = `${trip?.duration_display || ""} ${trip?.duration || ""}`
+
+  const nightMatch = text.match(/(?:^|[^A-Za-z0-9])(\d+)\s*(?:night|nights|n)\b/i)
+  if (nightMatch) return Math.max(0, Number(nightMatch[1]))
+
+  const dayMatch = text.match(/(?:^|[^A-Za-z0-9])(\d+)\s*(?:day|days|d)\b/i)
+  if (dayMatch) return Math.max(0, Number(dayMatch[1]) - 1)
+
+  if (/^\d+$/.test(String(trip?.duration || "").trim())) {
+    return Math.max(0, Number(trip.duration) - 1)
+  }
+
+  return 0
 }
 
 // ─── BATCH: label shown on the batch card / summary
@@ -594,11 +612,26 @@ export default function Checkout() {
     </div>
   )
 
+  // ─── Display helpers for the redesigned layout (no effect on pricing/booking) ──
+  const checkInDate  = form.travelDate || selectedBatch?.start_date || ""
+  const itineraryCheckOutDate = !usesMatrix && form.travelDate
+    ? addDays(form.travelDate, itineraryNightCount(trip))
+    : ""
+  const checkOutDate = usesMatrix
+    ? (quote?.ok ? quote.checkOut : "")
+    : (selectedBatch?.end_date || itineraryCheckOutDate)
+  const nameOk  = form.name.trim().length > 1
+  const emailOk = /\S+@\S+\.\S+/.test(form.email)
+  const phoneOk = form.phone.length === 10
+  const seatCap = selectedBatch && seatsLeft(selectedBatch) != null ? seatsLeft(selectedBatch) : null
+  const maxTravellers = Math.min(trip.max_group_size || 20, seatCap ?? Infinity)
+  const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+
   return (
     <div className="min-h-screen bg-[#f7f1ff] font-sans">
       <style dangerouslySetInnerHTML={{ __html: `
-        @keyframes fadeInUp { from{opacity:0;transform:translateY(20px)} to{opacity:1;transform:translateY(0)} }
-        .fade-up { animation: fadeInUp 0.5s ease-out forwards; }
+        @keyframes fadeInUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+        .fade-up { animation: fadeInUp 0.5s ease-out both; }
         .shimmer-button {
           background: linear-gradient(90deg,#7c3aed,#a78bfa,#7c3aed);
           background-size: 200% 100%;
@@ -606,212 +639,223 @@ export default function Checkout() {
         }
         @keyframes shimmer { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
         .input-field {
-          width: 100%; border-radius: 0.875rem; border: 1.5px solid #e5e7eb;
-          padding: 0.75rem 1rem; font-size: 0.875rem; outline: none;
-          background: white; color: #1a1a1a; transition: border-color 0.2s;
+          width: 100%; border-radius: 0.875rem; border: 1.5px solid #e9e5f5;
+          padding: 0.8rem 1rem; font-size: 0.875rem; outline: none;
+          background: white; color: #1a1a1a; transition: border-color 0.2s, box-shadow 0.2s;
         }
-        .input-field:focus { border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,0.08); }
+        .input-field::placeholder { color: #a8a3b8; }
+        .input-field:focus { border-color: #7c3aed; box-shadow: 0 0 0 4px rgba(124,58,237,0.08); }
+        .input-field.valid { border-color: #a78bfa; }
         .input-field.error { border-color: #ef4444; }
-        .input-label { font-size: 0.8125rem; font-weight: 600; color: #374151; margin-bottom: 0.375rem; display: block; }
+        .field-label { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #9893a8; margin-bottom: 0.45rem; display: block; }
+        .scroll-mt { scroll-margin-top: 6.5rem; }
       `}} />
 
       <Navbar />
 
-      <div className="max-w-6xl mx-auto px-5 pt-28 pb-16">
+      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 pt-24 pb-12">
+        <div className="bg-white rounded-[32px] border border-violet-100/80 shadow-[0_30px_80px_-50px_rgba(124,58,237,0.5)]">
 
-        {/* Back */}
-        <Link to={`/itinerary/${slug}${location.search}`}
-          className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-violet-700 font-semibold mb-8 transition fade-up">
-          <ArrowLeft className="w-4 h-4" /> Back to itinerary
-        </Link>
-
-        {/* Verification fallback banner */}
-        {verifyError && (
-          <div className="mb-6 rounded-2xl bg-amber-50 border border-amber-200 p-4 fade-up">
-            <p className="text-sm font-semibold text-amber-800 mb-1">Payment received — confirmation pending</p>
-            <p className="text-xs text-amber-700 leading-relaxed">{verifyError}</p>
-            <a href="https://wa.me/919752377323?text=Hi%20Hoppity%2C%20my%20payment%20went%20through%20but%20my%20booking%20isn%27t%20confirmed"
-              target="_blank" rel="noopener noreferrer"
-              className="inline-block mt-2 text-xs font-bold text-amber-900 underline">
-              Contact us on WhatsApp →
-            </a>
+          {/* ── Top strip: back pill + breadcrumb ─────────────────────────────── */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-8 lg:px-12 py-4 border-b border-violet-100/80">
+            <Link to={`/itinerary/${slug}${location.search}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:border-violet-400 hover:text-violet-700 transition">
+              <ArrowLeft className="w-4 h-4" /> Back to trip
+            </Link>
+            <nav className="hidden sm:flex items-center gap-2 text-sm min-w-0">
+              <Link to="/itineraries" className="text-slate-400 hover:text-violet-700 transition">Trips</Link>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 flex-shrink-0" />
+              <Link to={`/itinerary/${slug}${location.search}`} className="font-semibold text-slate-600 hover:text-violet-700 transition truncate max-w-[280px]">{trip.title}</Link>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 flex-shrink-0" />
+              <span className="font-semibold text-violet-700">Checkout</span>
+            </nav>
           </div>
-        )}
 
-        <div className="grid lg:grid-cols-[1fr_420px] gap-8 items-start">
+          {/* Verification fallback banner */}
+          {verifyError && (
+            <div className="mx-5 sm:mx-8 lg:mx-12 mt-6 rounded-2xl bg-amber-50 border border-amber-200 p-4">
+              <p className="text-sm font-semibold text-amber-800 mb-1">Payment received — confirmation pending</p>
+              <p className="text-xs text-amber-700 leading-relaxed">{verifyError}</p>
+              <a href="https://wa.me/919039016952?text=Hi%20Hoppity%2C%20my%20payment%20went%20through%20but%20my%20booking%20isn%27t%20confirmed"
+                target="_blank" rel="noopener noreferrer"
+                className="inline-block mt-2 text-xs font-bold text-amber-900 underline">
+                Contact us on WhatsApp →
+              </a>
+            </div>
+          )}
 
-          {/* ── LEFT: Form ─────────────────────────────────────────────────── */}
-          <div className="space-y-6 fade-up">
+          <div className="grid lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px] gap-10 xl:gap-16 px-5 sm:px-8 lg:px-12 pt-8 lg:pt-12 pb-10 lg:pb-14">
 
-            {/* Section header */}
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-600 mb-1">Secure Checkout</p>
-              <h1 className="text-3xl md:text-4xl font-black text-slate-950 leading-tight">
-                Book Your<br /><span style={{
+            {/* ═══ LEFT: the booking ═════════════════════════════════════════ */}
+            <div className="min-w-0 fade-up">
+
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-600 mb-2">Secure checkout</p>
+              <h1 className="text-4xl md:text-5xl font-black text-slate-950 tracking-tight leading-[1.05]">
+                Confirm and <span style={{
                   background: "linear-gradient(135deg,#7c3aed,#a78bfa)",
                   WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text"
-                }}>Adventure</span>
+                }}>book</span>
               </h1>
-            </div>
 
-            {/* ── Traveller Count ── */}
-            <div className="bg-white rounded-2xl border border-violet-100 p-6 shadow-sm">
-              <h2 className="text-base font-black text-slate-900 mb-4">Number of Travellers</h2>
-              <div className="flex items-center gap-4">
-                <button onClick={() => setTravelers(t => Math.max(1, t - 1))}
-                  className="w-10 h-10 rounded-xl border border-violet-200 text-violet-700 font-black text-xl hover:bg-violet-50 transition cursor-pointer flex items-center justify-center">−</button>
-                <div className="text-center">
-                  <span className="text-3xl font-black text-slate-900">{travelers}</span>
-                  <p className="text-xs text-slate-400 mt-0.5">{travelers === 1 ? "traveller" : "travellers"}</p>
-                </div>
-                <button
-                  onClick={() => setTravelers(t => {
-                    // BATCH: cap at the selected batch's remaining seats, if any.
-                    const batchCap = selectedBatch && seatsLeft(selectedBatch) != null ? seatsLeft(selectedBatch) : Infinity
-                    const cap = Math.min(trip.max_group_size || 20, batchCap)
-                    return Math.min(cap, t + 1)
-                  })}
-                  className="w-10 h-10 rounded-xl border border-violet-200 text-violet-700 font-black text-xl hover:bg-violet-50 transition cursor-pointer flex items-center justify-center">+</button>
-                {selectedBatch && seatsLeft(selectedBatch) != null ? (
-                  <span className="text-xs text-slate-400 flex items-center gap-1 ml-2">
-                    <Users className="w-3.5 h-3.5" /> {seatsLeft(selectedBatch)} left in this batch
-                  </span>
-                ) : trip.max_group_size ? (
-                  <span className="text-xs text-slate-400 flex items-center gap-1 ml-2">
-                    <Users className="w-3.5 h-3.5" /> Max {trip.max_group_size}
-                  </span>
-                ) : null}
-              </div>
-            </div>
+              {/* ── Your trip: quick tiles ──────────────────────────────────── */}
+              <section className="mt-8 pt-8 border-t border-violet-100">
+                <h2 className="text-xl font-bold text-slate-900 mb-4">Your trip</h2>
+                <div className={`grid grid-cols-1 sm:grid-cols-2 ${usesMatrix ? "xl:grid-cols-3" : ""} gap-3`}>
 
-            {/* ── PACKAGE PRICING: stay type + nights ── */}
-            {usesMatrix && (
-              <div className="bg-white rounded-2xl border border-violet-100 p-6 shadow-sm">
-                <h2 className="text-base font-black text-slate-900 mb-1">Choose Your Stay</h2>
-                <p className="text-xs text-slate-400 mb-4">
-                  Prices are for the whole package and depend on the season of your check-in date.
-                </p>
-
-                <label className="input-label">Number of nights</label>
-                <div className="flex flex-wrap gap-2 mb-5">
-                  {trip.matrix.nights.map(n => (
-                    <button key={n} type="button" onClick={() => setNights(n)}
-                      className={`px-4 py-2 rounded-xl border text-sm font-bold transition cursor-pointer ${
-                        n === nights
-                          ? "border-violet-500 bg-violet-50 text-violet-700 ring-2 ring-violet-100"
-                          : "border-violet-100 bg-white text-slate-600 hover:border-violet-300"}`}>
-                      {n} Night{n > 1 ? "s" : ""}
-                    </button>
-                  ))}
-                </div>
-
-                <label className="input-label">Stay type</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {trip.matrix.options.map(o => {
-                    // Season-aware: with a date → that season's price; without → lowest ("from").
-                    const oq     = quotePackage(trip.matrix, { optionId: o.id, nights, travelers: 1, checkIn: form.travelDate || null })
-                    const price  = oq.ok ? oq.unitPrice : null
-                    const active = o.id === stayOptionId
-                    const off    = price == null
-                    return (
-                      <button key={o.id} type="button" disabled={off}
-                        onClick={() => { setStayOptionId(o.id); setErrors(e => ({ ...e, stay: null })) }}
-                        className={`text-left rounded-xl border p-3 transition ${
-                          active ? "border-violet-500 bg-violet-50 ring-2 ring-violet-100"
-                          : off  ? "border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed"
-                          :        "border-violet-100 bg-white hover:border-violet-300 cursor-pointer"}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-900">{o.name}</span>
-                          {active && <CheckCircle2 className="w-4 h-4 text-violet-600 flex-shrink-0" />}
-                        </div>
-                        <p className="text-xs mt-1 text-slate-500">
-                          {off
-                            ? (oq.reason === "out_of_season" ? "Not open on these dates" : `Not offered for ${nights} night${nights > 1 ? "s" : ""}${oq.season ? ` in ${oq.season.name}` : ""}`)
-                            : <>
-                                {oq.estimate && "from "}
-                                <span className="font-semibold text-violet-700">{formatINR(price)}</span>
-                                {o.per === "unit" ? ` per room · sleeps ${o.capacity}` : " per person"}
-                              </>}
-                        </p>
-                      </button>
-                    )
-                  })}
-                </div>
-                {errors.stay && <p className="text-xs text-red-500 mt-1">{errors.stay}</p>}
-                {pricing?.quote?.option.per === "unit" && (
-                  <p className="text-xs text-slate-500 mt-3">
-                    {travelers} traveller{travelers > 1 ? "s" : ""} → {pricing.quote.units} room{pricing.quote.units > 1 ? "s" : ""} needed
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* ── Traveller Details ── */}
-            <div className="bg-white rounded-2xl border border-violet-100 p-6 shadow-sm">
-              <h2 className="text-base font-black text-slate-900 mb-5">Traveller Details</h2>
-              <div className="space-y-4">
-                <div>
-                  <label className="input-label">Full Name *</label>
-                  <input className={`input-field ${errors.name ? "error" : ""}`}
-                    placeholder="As per government ID"
-                    value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-                  {errors.name && <p className="text-xs text-red-500 mt-1">{errors.name}</p>}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="input-label">Email Address *</label>
-                    <input type="email" className={`input-field ${errors.email ? "error" : ""}`}
-                      placeholder="Confirmation will be sent here"
-                      value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
-                    {errors.email && <p className="text-xs text-red-500 mt-1">{errors.email}</p>}
-                  </div>
-                  <div>
-                    <label className="input-label">WhatsApp Number *</label>
-                    <div className="relative">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500"></span>
-                      <input type="tel" maxLength={10}
-                        className={`input-field pl-12 ${errors.phone ? "error" : ""}`}
-                        placeholder="10-digit number"
-                        value={form.phone}
-                        onChange={e => setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })} />
+                  {/* Travellers tile with inline stepper */}
+                  <div className="rounded-2xl bg-[#f7f3ff] px-4 py-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-slate-500">Travellers</p>
+                      <p className="text-base font-semibold text-slate-900">{travelers} traveller{travelers > 1 ? "s" : ""}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                        <Users className="w-3 h-3" />
+                        {seatCap != null ? `${seatCap} left in this batch` : trip.max_group_size ? `Max ${trip.max_group_size}` : "Group booking"}
+                      </p>
                     </div>
-                    {errors.phone && <p className="text-xs text-red-500 mt-1">{errors.phone}</p>}
+                    <div className="flex items-center gap-1.5">
+                      <button onClick={() => setTravelers(t => Math.max(1, t - 1))} disabled={travelers <= 1} aria-label="Fewer travellers"
+                        className="w-9 h-9 rounded-full bg-white border border-violet-200 text-violet-700 font-black text-lg flex items-center justify-center hover:border-violet-400 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">−</button>
+                      <button
+                        onClick={() => setTravelers(t => {
+                          // BATCH: cap at the selected batch's remaining seats, if any.
+                          const batchCap = selectedBatch && seatsLeft(selectedBatch) != null ? seatsLeft(selectedBatch) : Infinity
+                          const cap = Math.min(trip.max_group_size || 20, batchCap)
+                          return Math.min(cap, t + 1)
+                        })}
+                        disabled={travelers >= maxTravellers} aria-label="More travellers"
+                        className="w-9 h-9 rounded-full bg-violet-600 text-white font-black text-lg flex items-center justify-center hover:bg-violet-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">+</button>
+                    </div>
                   </div>
-                </div>
 
-                {/* ── BATCH picker (batch trips) / free date (everything else) ── */}
+                  {/* Dates tile */}
+                  <button type="button" onClick={() => scrollTo("dates")}
+                    className="text-left rounded-2xl bg-[#f7f3ff] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-violet-100/70 transition cursor-pointer">
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-500">{tripHasBatches ? (usesMatrix ? "Batch & check-in" : "Departure") : usesMatrix ? "Check-in" : "Travel date"}</p>
+                      <p className={`text-base font-semibold truncate ${checkInDate ? "text-slate-900" : "text-slate-400"}`}>
+                        {checkInDate
+                          ? (checkOutDate ? `${fmtBatchDate(checkInDate, false)} – ${fmtBatchDate(checkOutDate)}` : fmtBatchDate(checkInDate))
+                          : tripHasBatches ? "Pick a batch" : "Pick a date"}
+                      </p>
+                    </div>
+                    <Pencil className="w-4 h-4 text-violet-500 flex-shrink-0" />
+                  </button>
+
+                  {/* Stay tile (package trips) */}
+                  {usesMatrix && (
+                    <button type="button" onClick={() => scrollTo("stay")}
+                      className="text-left rounded-2xl bg-[#f7f3ff] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-violet-100/70 transition cursor-pointer sm:col-span-2 xl:col-span-1">
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500">Stay</p>
+                        <p className="text-base font-semibold text-slate-900 truncate">
+                          {pricing?.quote ? `${pricing.quote.option.name} · ${nights}N` : `${nights || "–"} night${nights > 1 ? "s" : ""}`}
+                        </p>
+                      </div>
+                      <Pencil className="w-4 h-4 text-violet-500 flex-shrink-0" />
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* ── PACKAGE PRICING: stay type + nights ───────────────────────── */}
+              {usesMatrix && (
+                <section id="stay" className="scroll-mt mt-8 pt-8 border-t border-violet-100">
+                  <div className="flex flex-wrap items-end justify-between gap-2 mb-5">
+                    <div>
+                      <h2 className="text-xl font-bold text-slate-900">Choose your stay</h2>
+                      <p className="text-xs text-slate-400 mt-1">Package prices depend on the season of your check-in date.</p>
+                    </div>
+                    {/* Nights as a segmented control */}
+                    <div className="inline-flex flex-wrap rounded-full bg-[#f7f3ff] p-1">
+                      {trip.matrix.nights.map(n => (
+                        <button key={n} type="button" onClick={() => setNights(n)}
+                          className={`px-4 py-1.5 rounded-full text-sm font-semibold transition cursor-pointer ${
+                            n === nights ? "bg-violet-600 text-white shadow-sm" : "text-slate-600 hover:text-violet-700"}`}>
+                          {n} Night{n > 1 ? "s" : ""}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
+                    {trip.matrix.options.map(o => {
+                      // Season-aware: with a date → that season's price; without → lowest ("from").
+                      const oq     = quotePackage(trip.matrix, { optionId: o.id, nights, travelers: 1, checkIn: form.travelDate || null })
+                      const price  = oq.ok ? oq.unitPrice : null
+                      const active = o.id === stayOptionId
+                      const off    = price == null
+                      return (
+                        <button key={o.id} type="button" disabled={off}
+                          onClick={() => { setStayOptionId(o.id); setErrors(e => ({ ...e, stay: null })) }}
+                          className={`text-left rounded-2xl border-[1.5px] p-4 transition ${
+                            active ? "border-violet-500 bg-violet-50/60"
+                            : off  ? "border-slate-100 bg-slate-50 opacity-60 cursor-not-allowed"
+                            :        "border-violet-100 bg-white hover:border-violet-300 cursor-pointer"}`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                              <BedDouble className="w-4 h-4 text-violet-500 flex-shrink-0" />{o.name}
+                            </span>
+                            <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${active ? "border-violet-600 bg-violet-600" : "border-slate-300"}`}>
+                              {active && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                            </span>
+                          </div>
+                          <p className="text-xs mt-2 text-slate-500">
+                            {off
+                              ? (oq.reason === "out_of_season" ? "Not open on these dates" : `Not offered for ${nights} night${nights > 1 ? "s" : ""}${oq.season ? ` in ${oq.season.name}` : ""}`)
+                              : <>
+                                  {oq.estimate && "from "}
+                                  <span className="text-base font-bold text-slate-900">{formatINR(price)}</span>
+                                  {o.per === "unit" ? ` / room · sleeps ${o.capacity}` : " / person"}
+                                </>}
+                          </p>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {errors.stay && <p className="text-xs text-red-500 mt-2">{errors.stay}</p>}
+                  {pricing?.quote?.option.per === "unit" && (
+                    <p className="text-xs text-slate-500 mt-3">
+                      {travelers} traveller{travelers > 1 ? "s" : ""} → {pricing.quote.units} room{pricing.quote.units > 1 ? "s" : ""} needed
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {/* ── Dates: BATCH picker / free date ───────────────────────────── */}
+              <section id="dates" className="scroll-mt mt-8 pt-8 border-t border-violet-100">
                 {tripHasBatches ? (
-                  <div>
-                    <label className="input-label">Select a Departure Batch *</label>
+                  <>
+                    <h2 className="text-xl font-bold text-slate-900 mb-5">Choose a departure batch</h2>
                     {openBatches.length === 0 ? (
-                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 leading-relaxed">
+                      <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800 leading-relaxed">
                         No open departures for this trip right now.{" "}
-                        <a href={`https://wa.me/919752377323?text=Hi%20Hoppity%2C%20I%27d%20like%20upcoming%20batch%20dates%20for%20${encodeURIComponent(trip.title)}`}
+                        <a href={`https://wa.me/919039016952?text=Hi%20Hoppity%2C%20I%27d%20like%20upcoming%20batch%20dates%20for%20${encodeURIComponent(trip.title)}`}
                           target="_blank" rel="noopener noreferrer" className="font-bold underline text-amber-900">
                           Ask us about upcoming dates →
                         </a>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
                         {openBatches.map((b, i) => {
                           const left   = seatsLeft(b)
                           const full   = left != null && left <= 0
                           const active = i === selectedBatchIdx
-                          const dateLabel = batchLabel(b)
                           return (
                             <button key={i} type="button" disabled={full} onClick={() => chooseBatch(i, b)}
-                              className={`text-left rounded-xl border p-3 transition ${
-                                active ? "border-violet-500 bg-violet-50 ring-2 ring-violet-100"
-                                : full  ? "border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed"
-                                :         "border-violet-100 bg-white hover:border-violet-300 cursor-pointer"
-                              }`}>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-sm font-bold text-slate-900">{dateLabel}</span>
-                                {active && <CheckCircle2 className="w-4 h-4 text-violet-600 flex-shrink-0" />}
+                              className={`text-left rounded-2xl border-[1.5px] p-4 transition ${
+                                active ? "border-violet-500 bg-violet-50/60"
+                                : full  ? "border-slate-100 bg-slate-50 opacity-60 cursor-not-allowed"
+                                :         "border-violet-100 bg-white hover:border-violet-300 cursor-pointer"}`}>
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                                  <CalendarDays className="w-4 h-4 text-violet-500 flex-shrink-0" />{batchLabel(b)}
+                                </span>
+                                <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${active ? "border-violet-600 bg-violet-600" : "border-slate-300"}`}>
+                                  {active && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                                </span>
                               </div>
                               {left != null && (
-                                <p className={`text-xs mt-1 ${full ? "text-red-500" : left <= 3 ? "text-amber-600" : "text-slate-400"}`}>
+                                <p className={`text-xs mt-2 font-medium ${full ? "text-red-500" : left <= 3 ? "text-amber-600" : "text-slate-400"}`}>
                                   {full ? "Fully booked" : `${left} seat${left > 1 ? "s" : ""} left`}
                                 </p>
                               )}
@@ -823,319 +867,341 @@ export default function Checkout() {
 
                     {/* BATCH + PACKAGE PRICING: choose your own check-in date inside the batch */}
                     {pickInBatch && (
-                      <div className="mt-4 rounded-xl border border-violet-100 bg-[#faf7ff] p-3.5">
-                        <label className="input-label">Your check-in date *</label>
+                      <div className="mt-5 grid sm:grid-cols-2 gap-4 items-start rounded-2xl bg-[#f7f3ff] p-4">
+                        <div>
+                          <label className="field-label">Your check-in date *</label>
+                          <input type="date" className={`input-field ${errors.travelDate ? "error" : ""}`}
+                            min={batchMin}
+                            max={batchMax >= batchMin ? batchMax : batchMin}
+                            value={form.travelDate}
+                            onChange={e => { setForm({ ...form, travelDate: e.target.value }); setErrors(er => ({ ...er, travelDate: null })) }} />
+                        </div>
+                        <div className="sm:pt-6 text-xs leading-relaxed">
+                          <p className="text-slate-500">
+                            Any date from {fmtBatchDate(batchMin)} to {fmtBatchDate(batchMax >= batchMin ? batchMax : batchMin)} for a {nights}-night stay.
+                          </p>
+                          {form.travelDate && quote && (
+                            quote.ok ? (
+                              <p className="text-slate-700 mt-1">
+                                Check-out {fmtBatchDate(quote.checkOut)}
+                                {quote.season && <> · <span className="font-semibold text-violet-700">{quote.season.name} rate</span></>}
+                              </p>
+                            ) : !errors.travelDate && (
+                              <p className="text-amber-700 mt-1">{quoteMessage(quote.reason)}</p>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {errors.travelDate && <p className="text-xs text-red-500 mt-2">{errors.travelDate}</p>}
+                  </>
+                ) : (
+                  <>
+                    <h2 className="text-xl font-bold text-slate-900 mb-5">{usesMatrix ? "When do you check in?" : "When would you like to travel?"}</h2>
+                    <div className="grid sm:grid-cols-2 gap-4 items-start">
+                      <div>
+                        <label className="field-label">{usesMatrix ? "Check-in date *" : "Preferred travel date *"}</label>
                         <input type="date" className={`input-field ${errors.travelDate ? "error" : ""}`}
-                          min={batchMin}
-                          max={batchMax >= batchMin ? batchMax : batchMin}
+                          min={window_ && window_.first > todayLocal() ? window_.first : todayLocal()}
+                          max={window_?.last || undefined}
                           value={form.travelDate}
                           onChange={e => { setForm({ ...form, travelDate: e.target.value }); setErrors(er => ({ ...er, travelDate: null })) }} />
-                        <p className="text-[11px] text-slate-400 mt-1.5">
-                          Any date from {fmtBatchDate(batchMin)} to {fmtBatchDate(batchMax >= batchMin ? batchMax : batchMin)} for a {nights}-night stay.
-                        </p>
-                        {form.travelDate && quote && (
-                          quote.ok ? (
-                            <p className="text-xs text-slate-600 mt-1">
-                              Check-out {fmtBatchDate(quote.checkOut)}
-                              {quote.season && <> · <span className="font-semibold text-violet-700">{quote.season.name} rate</span></>}
-                            </p>
-                          ) : !errors.travelDate && (
-                            <p className="text-xs text-amber-700 mt-1">{quoteMessage(quote.reason)}</p>
-                          )
+                        {errors.travelDate && <p className="text-xs text-red-500 mt-1.5">{errors.travelDate}</p>}
+                      </div>
+                      <div>
+                        <label className="field-label">{usesMatrix ? "Check-out date" : "End date"}</label>
+                        {usesMatrix ? (
+                          <>
+                            <input type="date" className="input-field bg-slate-50" value={quote?.ok ? quote.checkOut : ""} readOnly />
+                            {form.travelDate && quote && !quote.ok && !errors.travelDate && (
+                              <p className="text-xs text-amber-700 mt-1.5">{quoteMessage(quote.reason)}</p>
+                            )}
+                          </>
+                        ) : (
+                          <input type="date" className="input-field bg-slate-50" value={itineraryCheckOutDate} readOnly />
                         )}
                       </div>
-                    )}
-                    {errors.travelDate && <p className="text-xs text-red-500 mt-1">{errors.travelDate}</p>}
+                    </div>
+                  </>
+                )}
+              </section>
+
+              {/* ── Lead traveller details ────────────────────────────────────── */}
+              <section className="mt-8 pt-8 border-t border-violet-100">
+                <h2 className="text-xl font-bold text-slate-900">Lead traveller</h2>
+                <p className="text-xs text-slate-400 mt-1 mb-5">We'll send your confirmation and trip updates here.</p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-5">
+                  <div className="sm:col-span-2">
+                    <label className="field-label">Full name *</label>
+                    <div className="relative">
+                      <input className={`input-field !pr-10 ${errors.name ? "error" : nameOk ? "valid" : ""}`}
+                        placeholder="As per government ID"
+                        value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+                      {nameOk && !errors.name && <Check className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-violet-600" />}
+                    </div>
+                    {errors.name && <p className="text-xs text-red-500 mt-1">{errors.name}</p>}
                   </div>
-                ) : (
+
                   <div>
-                    <label className="input-label">{usesMatrix ? "Check-in Date *" : "Preferred Travel Date *"}</label>
-                    <input type="date" className={`input-field ${errors.travelDate ? "error" : ""}`}
-                      min={window_ && window_.first > todayLocal() ? window_.first : todayLocal()}
-                      max={window_?.last || undefined}
-                      value={form.travelDate}
-                      onChange={e => { setForm({ ...form, travelDate: e.target.value }); setErrors(er => ({ ...er, travelDate: null })) }} />
-                    {/* PACKAGE PRICING: live feedback for the chosen dates */}
-                    {usesMatrix && form.travelDate && quote && (
-                      quote.ok ? (
-                        <p className="text-xs text-slate-500 mt-1.5">
-                          Check-out {fmtBatchDate(quote.checkOut)}
-                          {quote.season && <> · <span className="font-semibold text-violet-700">{quote.season.name}</span></>}
-                        </p>
-                      ) : !errors.travelDate && (
-                        <p className="text-xs text-amber-700 mt-1.5">{quoteMessage(quote.reason)}</p>
-                      )
-                    )}
-                    {errors.travelDate && <p className="text-xs text-red-500 mt-1">{errors.travelDate}</p>}
-                  </div>
-                )}
-
-                <div>
-                  <label className="input-label">Special Requests <span className="font-normal text-slate-400">(optional)</span></label>
-                  <textarea rows={3} className="input-field resize-none"
-                    placeholder="Dietary needs, accessibility requirements, celebrations, etc."
-                    value={form.specialReq} onChange={e => setForm({ ...form, specialReq: e.target.value })} />
-                </div>
-              </div>
-            </div>
-
-            {/* Trust badges */}
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { icon: <Shield className="w-4 h-4 text-green-600" />, label: "100% Secure Payment" },
-                { icon: <CheckCircle2 className="w-4 h-4 text-violet-600" />, label: "Instant Confirmation" },
-                { icon: <Lock className="w-4 h-4 text-blue-600" />, label: "Data Encrypted" },
-              ].map((b, i) => (
-                <div key={i} className="flex flex-col items-center text-center gap-1.5 rounded-2xl bg-white border border-violet-100 p-3.5 shadow-sm">
-                  <div className="w-8 h-8 rounded-full bg-slate-50 flex items-center justify-center">{b.icon}</div>
-                  <p className="text-xs font-semibold text-slate-600 leading-tight">{b.label}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* ── RIGHT: Order Summary ────────────────────────────────────────── */}
-          <div className="lg:sticky lg:top-28 space-y-4 fade-up" style={{ animationDelay: "0.1s" }}>
-
-            {/* Trip card */}
-            <div className="bg-white rounded-2xl border border-violet-100 shadow-sm overflow-hidden">
-              <div className="relative h-44">
-                <div className="absolute inset-0 bg-gradient-to-br from-violet-700 to-purple-900" />
-                {trip.image?.[0] && (
-                  <img src={trip.image[0]} alt={trip.title}
-                    className="absolute inset-0 w-full h-full object-cover" />
-                )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
-                <div className="relative p-5 h-full flex flex-col justify-end">
-                  {trip.tag && (
-                    <span className="self-start rounded-full border border-white/20 bg-white/15 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm mb-2">{trip.tag}</span>
-                  )}
-                  <p className="text-xs uppercase tracking-wider text-violet-200 mb-1">{trip.location}</p>
-                  <h3 className="text-lg font-bold text-white leading-tight">{trip.title}</h3>
-                </div>
-              </div>
-              <div className="p-5">
-                <div className="flex items-center gap-4 text-xs text-slate-500">
-                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{trip.duration_display || trip.duration}</span>
-                  <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{trip.location}</span>
-                  {trip.rating > 0 && <span className="ml-auto text-amber-600 font-semibold">★ {Number(trip.rating).toFixed(1)}</span>}
-                </div>
-                {/* PACKAGE PRICING: chosen stay in the summary card */}
-                {pricing?.quote && (
-                  <div className="mt-3 pt-3 border-t border-violet-100 flex items-center gap-1.5 text-xs text-violet-700 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-                    {pricing.quote.option.name} · {pricing.quote.nights}N
-                    {pricing.quote.checkOut && form.travelDate && <> · {fmtBatchDate(form.travelDate, false)} – {fmtBatchDate(pricing.quote.checkOut)}</>}
-                  </div>
-                )}
-                {/* BATCH: show the chosen departure in the summary card */}
-                {selectedBatch && (
-                  <div className="mt-3 pt-3 border-t border-violet-100 flex items-center gap-1.5 text-xs text-violet-700 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-                    {usesMatrix ? "Batch" : "Departure"}: {batchLabel(selectedBatch)}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Price breakdown */}
-            {pricing && (
-              <div className="bg-white rounded-2xl border border-violet-100 shadow-sm p-5">
-                <h3 className="text-sm font-black text-slate-900 mb-4">Price Breakdown</h3>
-
-                <div className="space-y-2.5 text-sm">
-                  {usesMatrix ? (
-                    pricing.quote ? (
-                      <>
-                        <div className="text-xs font-semibold text-slate-700">
-                          {pricing.quote.option.name} · {pricing.quote.nights} night{pricing.quote.nights > 1 ? "s" : ""}
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">
-                            {formatINR(pricing.quote.unitPrice)} × {pricing.quote.units}{" "}
-                            {pricing.quote.option.per === "unit"
-                              ? `room${pricing.quote.units > 1 ? "s" : ""}`
-                              : `traveller${pricing.quote.units > 1 ? "s" : ""}`}
-                          </span>
-                          <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
-                        </div>
-                        {pricing.quote.season && (
-                          <p className="text-[11px] text-violet-600 -mt-1">{pricing.quote.season.name} rate</p>
-                        )}
-                        {pricing.isEstimate && (
-                          <p className="text-[11px] text-slate-400 -mt-1">Lowest rate shown. Pick your check-in date to see your season's price.</p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="text-xs text-slate-400">
-                        {quote && !quote.ok ? quoteMessage(quote.reason) : "Choose a stay to see the price."}
-                      </p>
-                    )
-                  ) : (
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">{formatINR(pricing.basePerPerson)} × {travelers} traveller{travelers > 1 ? "s" : ""}</span>
-                      <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
+                    <label className="field-label">Email address *</label>
+                    <div className="relative">
+                      <input type="email" className={`input-field !pr-10 ${errors.email ? "error" : emailOk ? "valid" : ""}`}
+                        placeholder="you@example.com"
+                        value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+                      {emailOk && !errors.email && <Check className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-violet-600" />}
                     </div>
-                  )}
+                    {errors.email && <p className="text-xs text-red-500 mt-1">{errors.email}</p>}
+                  </div>
 
-                  {pricing.gstIncluded ? (
-                    <div className="flex items-center justify-between text-xs py-1">
-                      <span className="text-slate-500">Taxes & fees</span>
-                      <span className="font-semibold text-green-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> GST included
-                      </span>
+                  <div>
+                    <label className="field-label">WhatsApp number *</label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500">+91</span>
+                      <input type="tel" maxLength={10}
+                        className={`input-field !pl-12 !pr-10 ${errors.phone ? "error" : phoneOk ? "valid" : ""}`}
+                        placeholder="10-digit number"
+                        value={form.phone}
+                        onChange={e => setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })} />
+                      {phoneOk && !errors.phone && <Check className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-violet-600" />}
                     </div>
-                  ) : (
-                    <>
-                      <button onClick={() => setShowBreakdown(b => !b)}
-                        className="w-full flex items-center justify-between text-xs text-violet-600 font-semibold py-1 hover:opacity-80 transition cursor-pointer">
-                        <span>Taxes & fees</span>
-                        <span className="flex items-center gap-1">
-                          {formatINR(pricing.taxesAndFees)}
-                          {showBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        </span>
-                      </button>
-                      {showBreakdown && (
-                        <div className="bg-[#f8f5ff] rounded-xl p-3 space-y-2 text-xs">
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">GST</span>
-                            <span className="text-slate-700">{formatINR(pricing.gst)}</span>
-                          </div>
-                    {/*    <div className="flex justify-between">
-                            <span className="text-slate-500">Platform fee</span>
-                            <span className="text-slate-700">{formatINR(pricing.platformFee)}</span>
-                          </div> */}
-                        </div>
-                      )}
-                    </>
-                  )}
+                    {errors.phone && <p className="text-xs text-red-500 mt-1">{errors.phone}</p>}
+                  </div>
 
-                  {/* ─── COUPON: input / applied state ─────────────────────── */}
-                  {pricing.hasPricing && (
-                    <div className="pt-1">
-                      {coupon ? (
-                        <div className="flex items-center justify-between rounded-xl bg-green-50 border border-green-200 px-3 py-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <CheckCircle2 className="w-4 h-4 text-green-600 flex-shrink-0" />
-                            <span className="text-xs font-bold text-green-800 truncate">{coupon.code}</span>
-                            <span className="text-xs text-green-700">applied</span>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0">
-                            <span className="text-sm font-bold text-green-700">−{formatINR(pricing.couponDiscount)}</span>
-                            <button onClick={removeCoupon} title="Remove coupon"
-                              className="text-green-700 hover:text-green-900 cursor-pointer">
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div>
-                          <div className="flex gap-2">
-                            <input
-                              className={`input-field !py-2.5 !text-sm uppercase ${couponError ? "error" : ""}`}
-                              placeholder="Coupon code"
-                              value={couponCode}
-                              onChange={e => { setCouponCode(e.target.value.toUpperCase()); setCouponError(null) }}
-                              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); applyCoupon() } }}
-                            />
-                            <button onClick={applyCoupon} disabled={couponLoading || !couponCode.trim()}
-                              className={`px-4 rounded-xl text-sm font-bold text-white transition ${couponLoading || !couponCode.trim() ? "bg-violet-300 cursor-not-allowed" : "bg-violet-600 hover:bg-violet-700 cursor-pointer"}`}>
-                              {couponLoading ? "…" : "Apply"}
-                            </button>
-                          </div>
-                          {couponError && <p className="text-xs text-red-500 mt-1">{couponError}</p>}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="border-t border-violet-100 pt-3 flex justify-between">
-                    <span className="text-slate-500 text-xs">
-                      {pricing.gstIncluded ? "Total (GST included)" : "Total (incl. taxes)"}
-                    </span>
-                    <span className="font-black text-slate-900">{formatINR(pricing.grandTotal)}</span>
+                  <div className="sm:col-span-2">
+                    <label className="field-label">Special requests <span className="normal-case tracking-normal font-normal">(optional)</span></label>
+                    <textarea rows={3} className="input-field resize-none"
+                      placeholder="Dietary needs, accessibility requirements, celebrations, etc."
+                      value={form.specialReq} onChange={e => setForm({ ...form, specialReq: e.target.value })} />
                   </div>
                 </div>
+              </section>
 
-                {/* Pay now box */}
-                {pricing.hasPricing && (!usesMatrix || pricing.quote) && (
-                  <div className="mt-4 rounded-2xl bg-gradient-to-br from-violet-50 to-purple-50 border border-violet-200 p-4">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-bold text-violet-700">{pricing.isEstimate ? "From" : "Pay Now"}</span>
-                      {coupon && <span className="text-xs font-bold text-green-700">Coupon applied 🎉</span>}
-                    </div>
-                    <div className="flex items-end justify-between">
-                      <div className="text-3xl font-black" style={{
-                        background: "linear-gradient(135deg,#7c3aed,#a78bfa)",
-                        WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text"
-                      }}>
-                        {formatINR(pricing.grandTotal)}
+              {/* ── Included + trust ─────────────────────────────────────────── */}
+              {trip.inclusions?.length > 0 && (
+                <section className="mt-8 pt-8 border-t border-violet-100">
+                  <h2 className="text-xl font-bold text-slate-900 mb-4">What's included</h2>
+                  <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                    {trip.inclusions.slice(0, 6).map((item, i) => (
+                      <div key={i} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-violet-600 mt-0.5 flex-shrink-0" />
+                        <p className="text-sm text-slate-600 leading-relaxed">{item}</p>
                       </div>
-                    </div>
+                    ))}
                   </div>
-                )}
-
-                {/* Pay button */}
-                {pricing.hasPricing ? (
-                  <button onClick={handlePay} disabled={paying}
-                    className={`shimmer-button w-full mt-4 py-4 rounded-2xl text-white font-black text-base cursor-pointer transition ${paying ? "opacity-70 cursor-not-allowed" : "hover:shadow-xl hover:-translate-y-0.5"}`}>
-                    {paying
-                      ? <span className="flex items-center justify-center gap-2">
-                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          Opening Payment...
-                        </span>
-                      : usesMatrix && !pricing.quote
-                        ? "Continue →"
-                        : `Pay ${formatINR(pricing.grandTotal)} →`
-                    }
-                  </button>
-                ) : (
-                  <a href={`https://wa.me/919752377323?text=Hi%20Hoppity%2C%20I%27d%20like%20a%20quote%20for%20${encodeURIComponent(trip.title)}`}
-                    target="_blank" rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-2 w-full mt-4 py-4 rounded-2xl bg-slate-900 text-white font-black text-base hover:bg-slate-700 transition">
-                    💬 Request a Price Quote
-                  </a>
-                )}
-
-                <div className="flex items-center justify-center gap-1.5 mt-3">
-                  <Lock className="w-3 h-3 text-slate-400" />
-                  <p className="text-xs text-slate-400 text-center">Secured by Razorpay · UPI, Cards, Net Banking</p>
-                </div>
-              </div>
-            )}
-
-            {/* What's included teaser */}
-            {trip.inclusions?.length > 0 && (
-              <div className="bg-white rounded-2xl border border-violet-100 shadow-sm p-5">
-                <h3 className="text-sm font-black text-slate-900 mb-3">What's Included</h3>
-                <div className="space-y-2">
-                  {trip.inclusions.slice(0, 4).map((item, i) => (
-                    <div key={i} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-violet-600 mt-0.5 flex-shrink-0" />
-                      <p className="text-xs text-slate-600 leading-relaxed">{item}</p>
-                    </div>
-                  ))}
-                  {trip.inclusions.length > 4 && (
-                    <Link to={`/itinerary/${slug}`} className="text-xs text-violet-600 font-semibold hover:underline">
-                      +{trip.inclusions.length - 4} more inclusions →
+                  {trip.inclusions.length > 6 && (
+                    <Link to={`/itinerary/${slug}`} className="inline-block mt-3 text-xs text-violet-600 font-semibold hover:underline">
+                      +{trip.inclusions.length - 6} more inclusions →
                     </Link>
                   )}
-                </div>
-              </div>
-            )}
+                </section>
+              )}
 
-            {/* WhatsApp help */}
-            <a href="https://wa.me/919752377323?text=Hi%20Hoppity%2C%20I%20need%20help%20with%20my%20booking"
-              target="_blank" rel="noopener noreferrer"
-              className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl border border-green-200 bg-green-50 text-green-800 text-sm font-semibold hover:bg-green-100 transition">
-              💬 Need help? Chat with us
-            </a>
+              <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs font-semibold text-slate-500">
+                <span className="flex items-center gap-1.5"><Shield className="w-4 h-4 text-green-600" /> 100% secure payment</span>
+                <span className="flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4 text-violet-600" /> Instant confirmation</span>
+                <span className="flex items-center gap-1.5"><Lock className="w-4 h-4 text-blue-600" /> Data encrypted</span>
+              </div>
+            </div>
+
+            {/* ═══ RIGHT: summary card (sticky) ═════════════════════════════ */}
+            <aside className="min-w-0 fade-up" style={{ animationDelay: "0.08s" }}>
+              <div className="lg:sticky lg:top-24 space-y-4">
+                <div className="rounded-[28px] border border-violet-100 bg-white p-5 sm:p-6 shadow-[0_24px_60px_-35px_rgba(124,58,237,0.45)]">
+
+                  {/* Trip header */}
+                  <div className="flex gap-4">
+                    <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-2xl overflow-hidden flex-shrink-0 bg-gradient-to-br from-violet-600 to-purple-900">
+                      {trip.image?.[0] && <img src={trip.image[0]} alt={trip.title} className="absolute inset-0 w-full h-full object-cover" />}
+                    </div>
+                    <div className="min-w-0 flex flex-col">
+                      {trip.tag && <span className="self-start rounded-full bg-violet-50 text-violet-700 px-2.5 py-0.5 text-[11px] font-bold mb-1.5">{trip.tag}</span>}
+                      <h3 className="text-base font-bold text-slate-900 leading-snug line-clamp-2">{trip.title}</h3>
+                      <p className="text-xs text-slate-500 mt-1 flex items-center gap-1"><MapPin className="w-3 h-3" />{trip.location}</p>
+                      <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1"><Clock className="w-3 h-3" />{trip.duration_display || trip.duration}</p>
+                      {trip.rating > 0 && (
+                        <p className="mt-auto pt-2 text-xs text-slate-600 flex items-center gap-1">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                          <span className="font-bold text-slate-900">{Number(trip.rating).toFixed(1)}</span>
+                          {trip.review_count > 0 && <span className="text-slate-400">({trip.review_count} reviews)</span>}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Trip facts box */}
+                  <div className="mt-5 rounded-2xl bg-[#f7f3ff] p-4 grid grid-cols-2 gap-y-4">
+                    <div className="flex gap-2.5 pr-3 border-r border-violet-200/70">
+                      <CalendarDays className="w-4 h-4 text-violet-500 mt-0.5 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-slate-500">{usesMatrix ? "Check-in" : "Start"}</p>
+                        <p className={`text-sm font-semibold ${checkInDate ? "text-slate-900" : "text-slate-400"}`}>{checkInDate ? fmtBatchDate(checkInDate) : "—"}</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2.5 pl-4">
+                      <CalendarDays className="w-4 h-4 text-violet-500 mt-0.5 flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-slate-500">{usesMatrix ? "Check-out" : "End"}</p>
+                        <p className={`text-sm font-semibold ${checkOutDate ? "text-slate-900" : "text-slate-400"}`}>{checkOutDate ? fmtBatchDate(checkOutDate) : "—"}</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2.5 pr-3 border-r border-violet-200/70">
+                      <User className="w-4 h-4 text-violet-500 mt-0.5 flex-shrink-0" />
+                      <div>
+                        <p className="text-[11px] text-slate-500">Travellers</p>
+                        <p className="text-sm font-semibold text-slate-900">{travelers}</p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2.5 pl-4">
+                      {usesMatrix ? <BedDouble className="w-4 h-4 text-violet-500 mt-0.5 flex-shrink-0" /> : <Clock className="w-4 h-4 text-violet-500 mt-0.5 flex-shrink-0" />}
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-slate-500">{usesMatrix ? "Stay" : "Duration"}</p>
+                        <p className="text-sm font-semibold text-slate-900 leading-snug">
+                          {usesMatrix ? (pricing?.quote ? `${pricing.quote.option.name} · ${nights}N` : "—") : (trip.duration_display || trip.duration || "—")}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Price details */}
+                  {pricing && (
+                    <>
+                      <h3 className="mt-6 mb-3 text-lg font-bold text-slate-900">Price details</h3>
+                      <div className="text-sm">
+                        {usesMatrix ? (
+                          pricing.quote ? (
+                            <div className="flex justify-between py-2">
+                              <span className="text-slate-500">
+                                {formatINR(pricing.quote.unitPrice)} × {pricing.quote.units}{" "}
+                                {pricing.quote.option.per === "unit"
+                                  ? `room${pricing.quote.units > 1 ? "s" : ""}`
+                                  : `traveller${pricing.quote.units > 1 ? "s" : ""}`}
+                                {pricing.quote.season && <span className="block text-[11px] text-violet-600">{pricing.quote.season.name} rate</span>}
+                                {pricing.isEstimate && <span className="block text-[11px] text-slate-400">Lowest rate — pick a date for your season's price</span>}
+                              </span>
+                              <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
+                            </div>
+                          ) : (
+                            <p className="py-2 text-xs text-slate-400">
+                              {quote && !quote.ok ? quoteMessage(quote.reason) : "Choose a stay to see the price."}
+                            </p>
+                          )
+                        ) : (
+                          <div className="flex justify-between py-2">
+                            <span className="text-slate-500">{formatINR(pricing.basePerPerson)} × {travelers} traveller{travelers > 1 ? "s" : ""}</span>
+                            <span className="font-semibold text-slate-800">{formatINR(pricing.baseTotal)}</span>
+                          </div>
+                        )}
+
+                        {pricing.gstIncluded ? (
+                          <div className="flex items-center justify-between py-2">
+                            <span className="text-slate-500">Taxes & fees</span>
+                            <span className="text-xs font-semibold text-green-700 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> GST included
+                            </span>
+                          </div>
+                        ) : (
+                          <>
+                            <button onClick={() => setShowBreakdown(b => !b)}
+                              className="w-full flex items-center justify-between py-2 cursor-pointer group">
+                              <span className="text-slate-500 flex items-center gap-1 group-hover:text-violet-700 transition">
+                                Taxes & fees {showBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              </span>
+                              <span className="font-semibold text-slate-800">{formatINR(pricing.taxesAndFees)}</span>
+                            </button>
+                            {showBreakdown && (
+                              <div className="flex justify-between pl-3 pb-2 text-xs">
+                                <span className="text-slate-400">GST ({GST_PERCENT}%)</span>
+                                <span className="text-slate-600">{formatINR(pricing.gst)}</span>
+                              </div>
+                            )}
+                          </>
+                        )}
+
+                        {coupon && (
+                          <div className="flex items-center justify-between py-2">
+                            <span className="text-slate-500 flex items-center gap-1.5">
+                              Coupon <span className="rounded-md bg-green-50 text-green-700 px-1.5 py-0.5 text-[11px] font-bold">{coupon.code}</span>
+                              <button onClick={removeCoupon} title="Remove coupon" className="text-slate-400 hover:text-red-500 cursor-pointer">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </span>
+                            <span className="font-semibold text-green-700">−{formatINR(pricing.couponDiscount)}</span>
+                          </div>
+                        )}
+
+                        {/* ─── COUPON: input ───────────────────────────────────── */}
+                        {pricing.hasPricing && !coupon && (
+                          <div className="py-2">
+                            <div className="flex gap-2">
+                              <input
+                                className={`input-field !py-2.5 !text-sm uppercase ${couponError ? "error" : ""}`}
+                                placeholder="Coupon code"
+                                value={couponCode}
+                                onChange={e => { setCouponCode(e.target.value.toUpperCase()); setCouponError(null) }}
+                                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); applyCoupon() } }}
+                              />
+                              <button onClick={applyCoupon} disabled={couponLoading || !couponCode.trim()}
+                                className={`px-4 rounded-xl text-sm font-bold transition ${couponLoading || !couponCode.trim() ? "bg-violet-100 text-violet-300 cursor-not-allowed" : "bg-violet-600 text-white hover:bg-violet-700 cursor-pointer"}`}>
+                                {couponLoading ? "…" : "Apply"}
+                              </button>
+                            </div>
+                            {couponError && <p className="text-xs text-red-500 mt-1">{couponError}</p>}
+                          </div>
+                        )}
+
+                        {/* Total */}
+                        <div className="mt-2 flex items-center justify-between rounded-xl bg-violet-50 px-3.5 py-3">
+                          <span className="font-semibold text-slate-900">
+                            {pricing.isEstimate ? "From" : "Total"} <span className="font-normal text-slate-500 text-xs">({pricing.gstIncluded ? "GST incl." : "incl. taxes"})</span>
+                          </span>
+                          <span className="text-lg font-black text-violet-700">{formatINR(pricing.grandTotal)}</span>
+                        </div>
+                      </div>
+
+                      {/* Pay button */}
+                      {pricing.hasPricing ? (
+                        <button onClick={handlePay} disabled={paying}
+                          className={`shimmer-button w-full mt-5 py-4 rounded-2xl text-white font-black text-base cursor-pointer transition ${paying ? "opacity-70 cursor-not-allowed" : "hover:shadow-xl hover:shadow-violet-300/50 hover:-translate-y-0.5"}`}>
+                          {paying
+                            ? <span className="flex items-center justify-center gap-2">
+                                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                Opening Payment...
+                              </span>
+                            : usesMatrix && !pricing.quote
+                              ? "Continue →"
+                              : `Pay ${formatINR(pricing.grandTotal)} →`
+                          }
+                        </button>
+                      ) : (
+                        <a href={`https://wa.me/919039016952?text=Hi%20Hoppity%2C%20I%27d%20like%20a%20quote%20for%20${encodeURIComponent(trip.title)}`}
+                          target="_blank" rel="noopener noreferrer"
+                          className="flex items-center justify-center gap-2 w-full mt-5 py-4 rounded-2xl bg-slate-900 text-white font-black text-base hover:bg-slate-700 transition">
+                          💬 Request a Price Quote
+                        </a>
+                      )}
+
+                      <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                        <Lock className="w-3 h-3" /> Secured by Razorpay · UPI, Cards, Net Banking
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                {/* WhatsApp help */}
+                <a href="https://wa.me/919039016952?text=Hi%20Hoppity%2C%20I%20need%20help%20with%20my%20booking"
+                  target="_blank" rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl border border-green-200 bg-green-50 text-green-800 text-sm font-semibold hover:bg-green-100 transition">
+                  💬 Need help? Chat with us
+                </a>
+              </div>
+            </aside>
           </div>
         </div>
       </div>
 
       {/* Footer */}
-      <footer className="border-t border-violet-100 bg-white py-8 text-center text-xs text-slate-400">
+      <footer className="py-8 text-center text-xs text-slate-400">
         <p>© 2026 Hoppity — Discover Real India</p>
         <a href="mailto:sales@hoppity.in" className="mt-1 block hover:text-violet-600 transition">sales@hoppity.in</a>
       </footer>
